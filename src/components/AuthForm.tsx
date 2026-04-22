@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { Logo } from "./Logo";
+import { supabase } from "@/integrations/supabase/client";
 
 interface AuthFormProps {
   role: "student" | "faculty";
@@ -17,18 +19,31 @@ export function AuthForm({ role }: AuthFormProps) {
   const [loading, setLoading] = useState(false);
 
   const otherRole = role === "student" ? "faculty" : "student";
-  const heading =
-    role === "student" ? "Welcome, Student" : "Welcome, Faculty";
+  const heading = role === "student" ? "Welcome, Student" : "Welcome, Faculty";
   const subheading =
     role === "student"
       ? "Join classrooms and take AI-powered viva tests."
       : "Create classrooms and conduct intelligent assessments.";
 
-  const handleSubmit = (e: FormEvent) => {
+  async function routeByRole(userId: string) {
+    const { data } = await supabase
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", userId);
+    const roles = (data ?? []).map((r: { role: string }) => r.role);
+    if (roles.includes("faculty")) {
+      navigate({ to: "/faculty" });
+    } else {
+      navigate({ to: "/student" });
+    }
+  }
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!email.toLowerCase().endsWith("@vit.edu")) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail.endsWith("@vit.edu")) {
       setError("Please use your @vit.edu institutional email.");
       return;
     }
@@ -42,11 +57,62 @@ export function AuthForm({ role }: AuthFormProps) {
     }
 
     setLoading(true);
-    // Simulated auth — backend wiring happens when Lovable Cloud is enabled.
-    setTimeout(() => {
+    try {
+      if (mode === "signup") {
+        const { data, error: err } = await supabase.auth.signUp({
+          email: normalizedEmail,
+          password,
+          options: {
+            emailRedirectTo: `${window.location.origin}/`,
+            data: {
+              full_name: name.trim(),
+              role,
+            },
+          },
+        });
+        if (err) throw err;
+
+        if (!data.session) {
+          // Email confirmation required
+          toast.success("Check your inbox to confirm your email, then sign in.");
+          setMode("login");
+          return;
+        }
+
+        // Tell faculty users if they were downgraded to student (not whitelisted)
+        if (role === "faculty") {
+          const { data: rolesData } = await supabase
+            .from("user_roles")
+            .select("role")
+            .eq("user_id", data.user!.id);
+          const isFaculty = (rolesData ?? []).some(
+            (r: { role: string }) => r.role === "faculty"
+          );
+          if (!isFaculty) {
+            toast.message("Your faculty access is pending.", {
+              description:
+                "Your email isn't on the faculty whitelist yet. You've been signed in as a student.",
+            });
+          }
+        }
+
+        toast.success(`Welcome, ${name.trim().split(" ")[0]}!`);
+        await routeByRole(data.user!.id);
+      } else {
+        const { data, error: err } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password,
+        });
+        if (err) throw err;
+        toast.success("Signed in.");
+        await routeByRole(data.user.id);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Authentication failed.";
+      setError(message);
+    } finally {
       setLoading(false);
-      navigate({ to: role === "student" ? "/student" : "/faculty" });
-    }, 700);
+    }
   };
 
   return (
@@ -114,7 +180,8 @@ export function AuthForm({ role }: AuthFormProps) {
                     type="text"
                     value={name}
                     onChange={setName}
-                    placeholder="Ada Lovelace"
+                    placeholder="Your full name"
+                    autoComplete="name"
                   />
                 </motion.div>
               )}
