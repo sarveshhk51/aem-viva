@@ -478,6 +478,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      _pick_random_ids: {
+        Args: { _n: number; _pool: string[] }
+        Returns: string[]
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -486,6 +490,16 @@ export type Database = {
         Returns: boolean
       }
       join_classroom_by_code: { Args: { _code: string }; Returns: string }
+      request_resume: {
+        Args: { _attempt_id: string; _reason: string }
+        Returns: string
+      }
+      review_resume: {
+        Args: { _approve: boolean; _request_id: string }
+        Returns: undefined
+      }
+      start_attempt: { Args: { _test_id: string }; Returns: string }
+      submit_attempt: { Args: { _attempt_id: string }; Returns: number }
     }
     Enums: {
       app_role: "admin" | "faculty" | "student"
