@@ -9,14 +9,47 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as StudentRouteImport } from './routes/student'
+import { Route as FacultyRouteImport } from './routes/faculty'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as StudentIndexRouteImport } from './routes/student.index'
+import { Route as FacultyIndexRouteImport } from './routes/faculty.index'
+import { Route as StudentTestsRouteImport } from './routes/student.tests'
 import { Route as LoginStudentRouteImport } from './routes/login.student'
 import { Route as LoginFacultyRouteImport } from './routes/login.faculty'
+import { Route as FacultyResultsRouteImport } from './routes/faculty.results'
+import { Route as FacultyMonitorRouteImport } from './routes/faculty.monitor'
+import { Route as FacultyGenerateRouteImport } from './routes/faculty.generate'
 
+const StudentRoute = StudentRouteImport.update({
+  id: '/student',
+  path: '/student',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FacultyRoute = FacultyRouteImport.update({
+  id: '/faculty',
+  path: '/faculty',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
+} as any)
+const StudentIndexRoute = StudentIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => StudentRoute,
+} as any)
+const FacultyIndexRoute = FacultyIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => FacultyRoute,
+} as any)
+const StudentTestsRoute = StudentTestsRouteImport.update({
+  id: '/tests',
+  path: '/tests',
+  getParentRoute: () => StudentRoute,
 } as any)
 const LoginStudentRoute = LoginStudentRouteImport.update({
   id: '/login/student',
@@ -28,45 +61,151 @@ const LoginFacultyRoute = LoginFacultyRouteImport.update({
   path: '/login/faculty',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FacultyResultsRoute = FacultyResultsRouteImport.update({
+  id: '/results',
+  path: '/results',
+  getParentRoute: () => FacultyRoute,
+} as any)
+const FacultyMonitorRoute = FacultyMonitorRouteImport.update({
+  id: '/monitor',
+  path: '/monitor',
+  getParentRoute: () => FacultyRoute,
+} as any)
+const FacultyGenerateRoute = FacultyGenerateRouteImport.update({
+  id: '/generate',
+  path: '/generate',
+  getParentRoute: () => FacultyRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/faculty': typeof FacultyRouteWithChildren
+  '/student': typeof StudentRouteWithChildren
+  '/faculty/generate': typeof FacultyGenerateRoute
+  '/faculty/monitor': typeof FacultyMonitorRoute
+  '/faculty/results': typeof FacultyResultsRoute
   '/login/faculty': typeof LoginFacultyRoute
   '/login/student': typeof LoginStudentRoute
+  '/student/tests': typeof StudentTestsRoute
+  '/faculty/': typeof FacultyIndexRoute
+  '/student/': typeof StudentIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/faculty/generate': typeof FacultyGenerateRoute
+  '/faculty/monitor': typeof FacultyMonitorRoute
+  '/faculty/results': typeof FacultyResultsRoute
   '/login/faculty': typeof LoginFacultyRoute
   '/login/student': typeof LoginStudentRoute
+  '/student/tests': typeof StudentTestsRoute
+  '/faculty': typeof FacultyIndexRoute
+  '/student': typeof StudentIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/faculty': typeof FacultyRouteWithChildren
+  '/student': typeof StudentRouteWithChildren
+  '/faculty/generate': typeof FacultyGenerateRoute
+  '/faculty/monitor': typeof FacultyMonitorRoute
+  '/faculty/results': typeof FacultyResultsRoute
   '/login/faculty': typeof LoginFacultyRoute
   '/login/student': typeof LoginStudentRoute
+  '/student/tests': typeof StudentTestsRoute
+  '/faculty/': typeof FacultyIndexRoute
+  '/student/': typeof StudentIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login/faculty' | '/login/student'
+  fullPaths:
+    | '/'
+    | '/faculty'
+    | '/student'
+    | '/faculty/generate'
+    | '/faculty/monitor'
+    | '/faculty/results'
+    | '/login/faculty'
+    | '/login/student'
+    | '/student/tests'
+    | '/faculty/'
+    | '/student/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/login/faculty' | '/login/student'
-  id: '__root__' | '/' | '/login/faculty' | '/login/student'
+  to:
+    | '/'
+    | '/faculty/generate'
+    | '/faculty/monitor'
+    | '/faculty/results'
+    | '/login/faculty'
+    | '/login/student'
+    | '/student/tests'
+    | '/faculty'
+    | '/student'
+  id:
+    | '__root__'
+    | '/'
+    | '/faculty'
+    | '/student'
+    | '/faculty/generate'
+    | '/faculty/monitor'
+    | '/faculty/results'
+    | '/login/faculty'
+    | '/login/student'
+    | '/student/tests'
+    | '/faculty/'
+    | '/student/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  FacultyRoute: typeof FacultyRouteWithChildren
+  StudentRoute: typeof StudentRouteWithChildren
   LoginFacultyRoute: typeof LoginFacultyRoute
   LoginStudentRoute: typeof LoginStudentRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/student': {
+      id: '/student'
+      path: '/student'
+      fullPath: '/student'
+      preLoaderRoute: typeof StudentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/faculty': {
+      id: '/faculty'
+      path: '/faculty'
+      fullPath: '/faculty'
+      preLoaderRoute: typeof FacultyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/': {
       id: '/'
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/student/': {
+      id: '/student/'
+      path: '/'
+      fullPath: '/student/'
+      preLoaderRoute: typeof StudentIndexRouteImport
+      parentRoute: typeof StudentRoute
+    }
+    '/faculty/': {
+      id: '/faculty/'
+      path: '/'
+      fullPath: '/faculty/'
+      preLoaderRoute: typeof FacultyIndexRouteImport
+      parentRoute: typeof FacultyRoute
+    }
+    '/student/tests': {
+      id: '/student/tests'
+      path: '/tests'
+      fullPath: '/student/tests'
+      preLoaderRoute: typeof StudentTestsRouteImport
+      parentRoute: typeof StudentRoute
     }
     '/login/student': {
       id: '/login/student'
@@ -82,11 +221,64 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginFacultyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/faculty/results': {
+      id: '/faculty/results'
+      path: '/results'
+      fullPath: '/faculty/results'
+      preLoaderRoute: typeof FacultyResultsRouteImport
+      parentRoute: typeof FacultyRoute
+    }
+    '/faculty/monitor': {
+      id: '/faculty/monitor'
+      path: '/monitor'
+      fullPath: '/faculty/monitor'
+      preLoaderRoute: typeof FacultyMonitorRouteImport
+      parentRoute: typeof FacultyRoute
+    }
+    '/faculty/generate': {
+      id: '/faculty/generate'
+      path: '/generate'
+      fullPath: '/faculty/generate'
+      preLoaderRoute: typeof FacultyGenerateRouteImport
+      parentRoute: typeof FacultyRoute
+    }
   }
 }
 
+interface FacultyRouteChildren {
+  FacultyGenerateRoute: typeof FacultyGenerateRoute
+  FacultyMonitorRoute: typeof FacultyMonitorRoute
+  FacultyResultsRoute: typeof FacultyResultsRoute
+  FacultyIndexRoute: typeof FacultyIndexRoute
+}
+
+const FacultyRouteChildren: FacultyRouteChildren = {
+  FacultyGenerateRoute: FacultyGenerateRoute,
+  FacultyMonitorRoute: FacultyMonitorRoute,
+  FacultyResultsRoute: FacultyResultsRoute,
+  FacultyIndexRoute: FacultyIndexRoute,
+}
+
+const FacultyRouteWithChildren =
+  FacultyRoute._addFileChildren(FacultyRouteChildren)
+
+interface StudentRouteChildren {
+  StudentTestsRoute: typeof StudentTestsRoute
+  StudentIndexRoute: typeof StudentIndexRoute
+}
+
+const StudentRouteChildren: StudentRouteChildren = {
+  StudentTestsRoute: StudentTestsRoute,
+  StudentIndexRoute: StudentIndexRoute,
+}
+
+const StudentRouteWithChildren =
+  StudentRoute._addFileChildren(StudentRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  FacultyRoute: FacultyRouteWithChildren,
+  StudentRoute: StudentRouteWithChildren,
   LoginFacultyRoute: LoginFacultyRoute,
   LoginStudentRoute: LoginStudentRoute,
 }
