@@ -1,386 +1,907 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
+import {
+  parseDocumentFn,
+  generateQuestionsFn,
+} from "@/server/documents.functions";
 
 export const Route = createFileRoute("/faculty/generate")({
   component: GeneratePage,
 });
 
-type Difficulty = "Easy" | "Medium" | "Hard";
-type QType = "MCQ" | "Descriptive";
+type Difficulty = "easy" | "medium" | "hard";
+type QType = "mcq" | "descriptive";
+type DocStatus = "uploaded" | "parsing" | "parsed" | "failed";
 
-interface Question {
+interface Classroom {
   id: string;
-  topic: string;
-  difficulty: Difficulty;
-  text: string;
-  answer: string;
-  options?: string[];
-  selected: boolean;
+  name: string;
+  code: string;
 }
 
-const sampleQuestions: Question[] = [
-  {
-    id: "q1",
-    topic: "Neural Networks",
-    difficulty: "Easy",
-    text: "What is the role of an activation function in a neural network?",
-    answer: "It introduces non-linearity, enabling the network to learn complex mappings.",
-    options: [
-      "Introduce non-linearity",
-      "Reduce dataset size",
-      "Initialize weights",
-      "Print outputs",
-    ],
-    selected: true,
-  },
-  {
-    id: "q2",
-    topic: "Backpropagation",
-    difficulty: "Medium",
-    text: "Backpropagation primarily computes which of the following?",
-    answer: "Gradients of the loss with respect to weights.",
-    options: [
-      "Forward predictions",
-      "Gradients of loss w.r.t. weights",
-      "Loss value only",
-      "Final accuracy",
-    ],
-    selected: true,
-  },
-  {
-    id: "q3",
-    topic: "Optimization",
-    difficulty: "Hard",
-    text: "Why does Adam often outperform vanilla SGD on sparse gradients?",
-    answer:
-      "Adam adapts per-parameter learning rates using first and second moment estimates.",
-    options: [
-      "It uses larger batch sizes",
-      "Adaptive per-parameter learning rates",
-      "It removes momentum",
-      "It uses fixed learning rate",
-    ],
-    selected: false,
-  },
-  {
-    id: "q4",
-    topic: "Regularization",
-    difficulty: "Medium",
-    text: "Dropout helps prevent overfitting by…",
-    answer:
-      "Randomly disabling units during training to prevent co-adaptation.",
-    options: [
-      "Adding more layers",
-      "Random unit deactivation",
-      "Increasing learning rate",
-      "Pruning the dataset",
-    ],
-    selected: true,
-  },
-];
+interface SourceDoc {
+  id: string;
+  classroom_id: string;
+  file_name: string;
+  mime_type: string | null;
+  status: DocStatus;
+  parsed_text: string | null;
+  error_message: string | null;
+  created_at: string;
+}
 
-export function GeneratePage() {
-  const [step, setStep] = useState<"upload" | "configure" | "review">("upload");
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [difficulty, setDifficulty] = useState<Difficulty>("Medium");
-  const [qType, setQType] = useState<QType>("MCQ");
-  const [topic, setTopic] = useState("");
+interface QuestionRow {
+  id: string;
+  classroom_id: string;
+  source_document_id: string | null;
+  type: QType;
+  difficulty: Difficulty;
+  topic: string | null;
+  prompt: string;
+  options: string[] | null;
+  correct_option_index: number | null;
+  model_answer: string | null;
+}
+
+const ACCEPT = ".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+function GeneratePage() {
+  const { user } = useAuth();
+  const [classrooms, setClassrooms] = useState<Classroom[]>([]);
+  const [classroomId, setClassroomId] = useState<string>("");
+  const [docs, setDocs] = useState<SourceDoc[]>([]);
+  const [activeDoc, setActiveDoc] = useState<SourceDoc | null>(null);
+  const [questions, setQuestions] = useState<QuestionRow[]>([]);
+  const [loadingDocs, setLoadingDocs] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [questions, setQuestions] = useState<Question[]>([]);
+  const [editText, setEditText] = useState("");
+  const [filterTopic, setFilterTopic] = useState<string>("all");
+  const [filterDiff, setFilterDiff] = useState<string>("all");
 
-  const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Publish form
+  const [showPublish, setShowPublish] = useState(false);
+  const [testTitle, setTestTitle] = useState("");
+  const [testDesc, setTestDesc] = useState("");
+  const [perStudent, setPerStudent] = useState(10);
+  const [duration, setDuration] = useState(15);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [publishing, setPublishing] = useState(false);
+
+  // Load classrooms
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from("classrooms")
+        .select("id,name,code")
+        .eq("faculty_id", user.id)
+        .order("created_at", { ascending: false });
+      if (cancelled) return;
+      const list = data ?? [];
+      setClassrooms(list);
+      if (list[0]) setClassroomId(list[0].id);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // Load docs for classroom
+  const reloadDocs = useCallback(async (cid: string) => {
+    setLoadingDocs(true);
+    const { data } = await supabase
+      .from("source_documents")
+      .select(
+        "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
+      )
+      .eq("classroom_id", cid)
+      .order("created_at", { ascending: false });
+    setDocs((data as SourceDoc[]) ?? []);
+    setLoadingDocs(false);
+  }, []);
+
+  useEffect(() => {
+    if (!classroomId) return;
+    void reloadDocs(classroomId);
+  }, [classroomId, reloadDocs]);
+
+  // Load questions for active doc
+  useEffect(() => {
+    if (!activeDoc) {
+      setQuestions([]);
+      return;
+    }
+    setEditText(activeDoc.parsed_text ?? "");
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from("questions")
+        .select(
+          "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer"
+        )
+        .eq("source_document_id", activeDoc.id)
+        .order("created_at", { ascending: true });
+      if (cancelled) return;
+      const rows = ((data ?? []) as unknown[]).map((r) => {
+        const row = r as Omit<QuestionRow, "options"> & { options: unknown };
+        return {
+          ...row,
+          options: Array.isArray(row.options) ? (row.options as string[]) : null,
+        } as QuestionRow;
+      });
+      setQuestions(rows);
+      setSelectedIds(new Set(rows.map((q) => q.id)));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDoc]);
+
+  // Upload + parse
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
-    if (f) {
-      setFileName(f.name);
-      setStep("configure");
+    e.target.value = "";
+    if (!f || !user || !classroomId) return;
+    if (f.size > 25 * 1024 * 1024) {
+      toast.error("File too large (max 25MB).");
+      return;
+    }
+    const lower = f.name.toLowerCase();
+    if (!lower.endsWith(".pdf") && !lower.endsWith(".pptx")) {
+      toast.error("Please upload a PDF or PPTX file.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const path = `${user.id}/${classroomId}/${Date.now()}-${f.name}`;
+      const { error: upErr } = await supabase.storage
+        .from("source-docs")
+        .upload(path, f, {
+          contentType: f.type || "application/octet-stream",
+          upsert: false,
+        });
+      if (upErr) throw new Error(upErr.message);
+
+      const { data: row, error: insErr } = await supabase
+        .from("source_documents")
+        .insert({
+          classroom_id: classroomId,
+          uploader_id: user.id,
+          file_name: f.name,
+          mime_type: f.type || null,
+          storage_path: path,
+          status: "uploaded",
+        })
+        .select(
+          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
+        )
+        .single();
+      if (insErr || !row) throw new Error(insErr?.message ?? "Insert failed");
+
+      const created = row as SourceDoc;
+      setDocs((d) => [created, ...d]);
+      setActiveDoc(created);
+      toast.success("Uploaded. Parsing…");
+
+      // Parse server-side
+      const result = await parseDocumentFn({ data: { documentId: created.id } });
+      if (!result.ok) {
+        toast.error(`Parse failed: ${result.error}`);
+      } else {
+        toast.success(`Parsed ${result.pageCount} page(s).`);
+      }
+      await reloadDocs(classroomId);
+      // Refresh active doc reference
+      const { data: refreshed } = await supabase
+        .from("source_documents")
+        .select(
+          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
+        )
+        .eq("id", created.id)
+        .maybeSingle();
+      if (refreshed) setActiveDoc(refreshed as SourceDoc);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
     }
   };
 
-  const generate = () => {
+  const generate = async () => {
+    if (!activeDoc || !classroomId) return;
+    if ((editText?.trim().length ?? 0) < 200) {
+      toast.error("Need at least 200 characters of source text.");
+      return;
+    }
     setGenerating(true);
-    setTimeout(() => {
-      setQuestions(sampleQuestions);
+    try {
+      const res = await generateQuestionsFn({
+        data: {
+          classroomId,
+          documentId: activeDoc.id,
+          sourceText: editText,
+          count: 50,
+        },
+      });
+      if (!res.ok) {
+        toast.error(res.error);
+      } else {
+        toast.success(`Generated ${res.insertedCount} questions.`);
+        // reload
+        const { data } = await supabase
+          .from("questions")
+          .select(
+            "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer"
+          )
+          .eq("source_document_id", activeDoc.id)
+          .order("created_at", { ascending: true });
+        const rows = ((data ?? []) as unknown[]).map((r) => {
+          const row = r as Omit<QuestionRow, "options"> & { options: unknown };
+          return {
+            ...row,
+            options: Array.isArray(row.options)
+              ? (row.options as string[])
+              : null,
+          } as QuestionRow;
+        });
+        setQuestions(rows);
+        setSelectedIds(new Set(rows.map((q) => q.id)));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Generation failed");
+    } finally {
       setGenerating(false);
-      setStep("review");
-    }, 1600);
+    }
   };
 
-  const toggle = (id: string) =>
-    setQuestions((qs) =>
-      qs.map((q) => (q.id === id ? { ...q, selected: !q.selected } : q))
-    );
+  const updateQuestion = (id: string, patch: Partial<QuestionRow>) =>
+    setQuestions((qs) => qs.map((q) => (q.id === id ? { ...q, ...patch } : q)));
+
+  const saveQuestion = async (q: QuestionRow) => {
+    const { error } = await supabase
+      .from("questions")
+      .update({
+        prompt: q.prompt,
+        topic: q.topic,
+        difficulty: q.difficulty,
+        options: q.options,
+        correct_option_index: q.correct_option_index,
+        model_answer: q.model_answer,
+      })
+      .eq("id", q.id);
+    if (error) {
+      toast.error(error.message);
+    } else {
+      toast.success("Saved.");
+    }
+  };
+
+  const deleteQuestion = async (id: string) => {
+    const { error } = await supabase.from("questions").delete().eq("id", id);
+    if (error) {
+      toast.error(error.message);
+    } else {
+      setQuestions((qs) => qs.filter((q) => q.id !== id));
+      setSelectedIds((s) => {
+        const n = new Set(s);
+        n.delete(id);
+        return n;
+      });
+    }
+  };
+
+  const toggleSelect = (id: string) =>
+    setSelectedIds((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  const topics = useMemo(() => {
+    const s = new Set<string>();
+    questions.forEach((q) => q.topic && s.add(q.topic));
+    return Array.from(s);
+  }, [questions]);
+
+  const filtered = useMemo(
+    () =>
+      questions.filter(
+        (q) =>
+          (filterTopic === "all" || q.topic === filterTopic) &&
+          (filterDiff === "all" || q.difficulty === filterDiff)
+      ),
+    [questions, filterTopic, filterDiff]
+  );
+
+  const publishTest = async () => {
+    if (!classroomId) return;
+    if (testTitle.trim().length < 2) {
+      toast.error("Give the test a title.");
+      return;
+    }
+    const ids = Array.from(selectedIds);
+    if (ids.length < perStudent) {
+      toast.error(
+        `Pool (${ids.length}) must be at least the per-student count (${perStudent}).`
+      );
+      return;
+    }
+    setPublishing(true);
+    const { error } = await supabase.from("tests").insert({
+      classroom_id: classroomId,
+      title: testTitle.trim(),
+      description: testDesc.trim() || null,
+      pool_question_ids: ids,
+      questions_per_student: perStudent,
+      duration_minutes: duration,
+      status: "published",
+    });
+    setPublishing(false);
+    if (error) {
+      toast.error(error.message);
+    } else {
+      toast.success("Test published.");
+      setShowPublish(false);
+      setTestTitle("");
+      setTestDesc("");
+    }
+  };
 
   return (
     <div className="space-y-8">
-      <header>
-        <p className="text-sm text-muted-foreground">AI question studio</p>
-        <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight">
-          Generate questions
-        </h1>
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm text-muted-foreground">AI question studio</p>
+          <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight">
+            Upload, generate, publish
+          </h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <select
+            value={classroomId}
+            onChange={(e) => {
+              setClassroomId(e.target.value);
+              setActiveDoc(null);
+            }}
+            className="px-4 py-2.5 rounded-xl bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+          >
+            {classrooms.length === 0 && <option value="">No classrooms</option>}
+            {classrooms.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} ({c.code})
+              </option>
+            ))}
+          </select>
+          <label className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 cursor-pointer">
+            <input
+              type="file"
+              className="hidden"
+              accept={ACCEPT}
+              onChange={onFile}
+              disabled={uploading || !classroomId}
+            />
+            {uploading ? "Uploading…" : "+ Upload PDF/PPTX"}
+          </label>
+        </div>
       </header>
 
-      {/* Stepper */}
-      <div className="flex items-center gap-2 text-xs">
-        {(["upload", "configure", "review"] as const).map((s, i) => {
-          const idx = ["upload", "configure", "review"].indexOf(step);
-          const active = i === idx;
-          const done = i < idx;
-          return (
-            <div key={s} className="flex items-center gap-2">
-              <div
-                className={`h-6 w-6 rounded-full flex items-center justify-center text-[10px] font-semibold ${
-                  done
-                    ? "bg-success text-success-foreground"
-                    : active
-                      ? "bg-foreground text-primary-foreground"
-                      : "bg-secondary text-muted-foreground"
-                }`}
-              >
-                {done ? "✓" : i + 1}
-              </div>
-              <span
-                className={`font-medium capitalize ${active ? "text-foreground" : "text-muted-foreground"}`}
-              >
-                {s}
-              </span>
-              {i < 2 && <span className="w-8 h-px bg-border ml-1" />}
+      {classrooms.length === 0 ? (
+        <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
+          Create a classroom first from the Overview page.
+        </div>
+      ) : (
+        <div className="grid lg:grid-cols-[280px_minmax(0,1fr)] gap-6">
+          {/* Document list */}
+          <aside className="rounded-3xl bg-background border border-border overflow-hidden">
+            <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+              <h2 className="font-display text-sm font-semibold">Documents</h2>
+              <span className="text-xs text-muted-foreground">{docs.length}</span>
             </div>
-          );
-        })}
-      </div>
-
-      <AnimatePresence mode="wait">
-        {step === "upload" && (
-          <motion.div
-            key="upload"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            className="rounded-3xl bg-background border border-border p-10"
-          >
-            <label className="block border-2 border-dashed border-border rounded-2xl p-12 text-center cursor-pointer hover:border-primary/40 hover:bg-accent/40 transition-colors">
-              <input
-                type="file"
-                className="hidden"
-                accept=".pdf,.ppt,.pptx"
-                onChange={onFile}
-              />
-              <div className="mx-auto h-14 w-14 rounded-2xl bg-accent text-accent-foreground flex items-center justify-center mb-4">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M12 3v12m0-12l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+            {loadingDocs ? (
+              <div className="px-4 py-6 text-xs text-muted-foreground">Loading…</div>
+            ) : docs.length === 0 ? (
+              <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+                No documents yet. Upload to begin.
               </div>
-              <h3 className="font-display font-semibold text-lg">
-                Upload your study material
-              </h3>
-              <p className="text-sm text-muted-foreground mt-1">
-                PDF or PPT · up to 50MB
-              </p>
-            </label>
-          </motion.div>
-        )}
-
-        {step === "configure" && (
-          <motion.div
-            key="configure"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            className="rounded-3xl bg-background border border-border p-8 space-y-6"
-          >
-            <div className="flex items-center gap-3 text-sm">
-              <div className="h-10 w-10 rounded-xl bg-accent flex items-center justify-center">
-                📄
+            ) : (
+              <div className="divide-y divide-border max-h-[60vh] overflow-y-auto">
+                {docs.map((d) => (
+                  <button
+                    key={d.id}
+                    onClick={() => setActiveDoc(d)}
+                    className={`w-full text-left px-4 py-3 hover:bg-secondary/50 transition-colors ${
+                      activeDoc?.id === d.id ? "bg-secondary" : ""
+                    }`}
+                  >
+                    <div className="text-sm font-medium truncate">
+                      {d.file_name}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2">
+                      <StatusPill status={d.status} />
+                      <span className="text-[10px] text-muted-foreground">
+                        {timeAgo(d.created_at)}
+                      </span>
+                    </div>
+                  </button>
+                ))}
               </div>
-              <div>
-                <div className="font-medium">{fileName}</div>
-                <div className="text-xs text-muted-foreground">Ready to process</div>
-              </div>
-            </div>
+            )}
+          </aside>
 
-            <div className="grid md:grid-cols-2 gap-6">
-              <div>
-                <label className="block text-sm font-medium mb-2">Topic focus</label>
-                <input
-                  value={topic}
-                  onChange={(e) => setTopic(e.target.value)}
-                  placeholder="e.g. Neural networks, backprop"
-                  className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-2">Question type</label>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-secondary">
-                  {(["MCQ", "Descriptive"] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setQType(t)}
-                      className={`relative text-sm font-medium py-2 rounded-lg transition-colors ${
-                        qType === t ? "text-foreground" : "text-muted-foreground"
-                      }`}
-                    >
-                      {qType === t && (
-                        <motion.span
-                          layoutId="qtype"
-                          className="absolute inset-0 bg-background rounded-lg shadow-soft"
-                        />
-                      )}
-                      <span className="relative">{t}</span>
-                    </button>
-                  ))}
+          {/* Editor / generator */}
+          <section className="space-y-6 min-w-0">
+            {!activeDoc ? (
+              <div className="rounded-3xl bg-background border border-border p-12 text-center">
+                <div className="mx-auto h-14 w-14 rounded-2xl bg-accent text-accent-foreground flex items-center justify-center mb-4">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M12 3v12m0-12l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                 </div>
+                <h3 className="font-display font-semibold text-lg">
+                  Upload study material to begin
+                </h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  PDF or PPTX · we extract the text on the server, then generate
+                  ~50 questions with AI.
+                </p>
               </div>
-
-              <div className="md:col-span-2">
-                <label className="block text-sm font-medium mb-2">Difficulty</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["Easy", "Medium", "Hard"] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setDifficulty(d)}
-                      className={`px-4 py-3 rounded-xl border text-sm font-medium transition-all ${
-                        difficulty === d
-                          ? "border-foreground bg-foreground text-primary-foreground"
-                          : "border-border hover:border-foreground/30"
-                      }`}
-                    >
-                      {d}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={generate}
-                disabled={generating}
-                className="inline-flex items-center gap-2 text-sm font-medium px-5 py-3 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
-              >
-                {generating ? (
-                  <>
-                    <span className="inline-block h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
-                    Generating 50 questions…
-                  </>
-                ) : (
-                  <>Generate with AI →</>
-                )}
-              </button>
-            </div>
-          </motion.div>
-        )}
-
-        {step === "review" && (
-          <motion.div
-            key="review"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            className="space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
-                <span className="font-medium text-foreground">
-                  {questions.filter((q) => q.selected).length}
-                </span>{" "}
-                of {questions.length} selected for the test pool
-              </p>
-              <button className="text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90">
-                Publish test →
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              {questions.map((q, i) => (
-                <motion.div
-                  key={q.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: i * 0.04 }}
-                  className={`rounded-2xl border p-5 transition-all ${
-                    q.selected
-                      ? "border-foreground/20 bg-background shadow-soft"
-                      : "border-border bg-surface"
-                  }`}
-                >
-                  <div className="flex items-start gap-4">
-                    <button
-                      onClick={() => toggle(q.id)}
-                      className={`mt-1 h-5 w-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
-                        q.selected
-                          ? "bg-foreground border-foreground text-primary-foreground"
-                          : "border-border"
-                      }`}
-                    >
-                      {q.selected && (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-                          <path
-                            d="M5 12l5 5L20 7"
-                            stroke="currentColor"
-                            strokeWidth="3"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      )}
-                    </button>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-2 flex-wrap">
-                        <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-accent text-accent-foreground">
-                          {q.topic}
-                        </span>
-                        <span
-                          className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-                            q.difficulty === "Easy"
-                              ? "bg-success/15 text-success"
-                              : q.difficulty === "Medium"
-                                ? "bg-warning/20 text-warning-foreground"
-                                : "bg-destructive/15 text-destructive"
-                          }`}
-                        >
-                          {q.difficulty}
-                        </span>
+            ) : (
+              <>
+                <div className="rounded-3xl bg-background border border-border p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-display font-semibold">
+                        {activeDoc.file_name}
+                      </h2>
+                      <div className="mt-1 flex items-center gap-2">
+                        <StatusPill status={activeDoc.status} />
+                        {activeDoc.error_message && (
+                          <span className="text-xs text-destructive">
+                            {activeDoc.error_message}
+                          </span>
+                        )}
                       </div>
-                      <p className="text-sm font-medium text-foreground">
-                        {q.text}
-                      </p>
-                      {q.options && (
-                        <ul className="mt-3 grid sm:grid-cols-2 gap-1.5">
-                          {q.options.map((o, idx) => (
-                            <li
-                              key={idx}
-                              className="text-xs text-muted-foreground flex items-center gap-2"
-                            >
-                              <span className="h-5 w-5 rounded-md bg-secondary flex items-center justify-center font-mono text-[10px]">
-                                {String.fromCharCode(65 + idx)}
-                              </span>
-                              {o}
-                            </li>
-                          ))}
-                        </ul>
+                    </div>
+                    <button
+                      onClick={generate}
+                      disabled={
+                        generating ||
+                        activeDoc.status === "parsing" ||
+                        activeDoc.status === "failed"
+                      }
+                      className="inline-flex items-center gap-2 text-sm font-medium px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                    >
+                      {generating ? (
+                        <>
+                          <span className="inline-block h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
+                          Generating…
+                        </>
+                      ) : (
+                        <>✨ Generate 50 questions</>
                       )}
-                      <p className="mt-3 text-xs text-success-foreground bg-success/10 rounded-lg px-3 py-2">
-                        <span className="font-semibold text-success">Model answer:</span>{" "}
-                        <span className="text-foreground/80">{q.answer}</span>
-                      </p>
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-muted-foreground mb-2">
+                      Extracted source text (editable — refine before generating)
+                    </label>
+                    <textarea
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      rows={10}
+                      placeholder="Parsed text will appear here…"
+                      className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-sm font-mono leading-relaxed focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                    />
+                    <div className="mt-1.5 text-xs text-muted-foreground">
+                      {editText.length.toLocaleString()} characters
                     </div>
                   </div>
-                </motion.div>
-              ))}
-            </div>
+                </div>
+
+                {/* Questions */}
+                {questions.length > 0 && (
+                  <div className="rounded-3xl bg-background border border-border overflow-hidden">
+                    <div className="px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="font-display font-semibold">
+                          Question pool
+                        </h2>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          <span className="font-medium text-foreground">
+                            {selectedIds.size}
+                          </span>{" "}
+                          of {questions.length} selected for the test pool
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={filterTopic}
+                          onChange={(e) => setFilterTopic(e.target.value)}
+                          className="text-xs px-3 py-2 rounded-lg bg-surface border border-border"
+                        >
+                          <option value="all">All topics</option>
+                          {topics.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={filterDiff}
+                          onChange={(e) => setFilterDiff(e.target.value)}
+                          className="text-xs px-3 py-2 rounded-lg bg-surface border border-border"
+                        >
+                          <option value="all">All difficulty</option>
+                          <option value="easy">Easy</option>
+                          <option value="medium">Medium</option>
+                          <option value="hard">Hard</option>
+                        </select>
+                        <button
+                          onClick={() => setShowPublish(true)}
+                          className="text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
+                        >
+                          Publish test →
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-border">
+                      {filtered.map((q) => (
+                        <QuestionEditor
+                          key={q.id}
+                          q={q}
+                          selected={selectedIds.has(q.id)}
+                          onToggleSelect={() => toggleSelect(q.id)}
+                          onChange={(patch) => updateQuestion(q.id, patch)}
+                          onSave={() => saveQuestion(q)}
+                          onDelete={() => deleteQuestion(q.id)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Publish wizard */}
+      <AnimatePresence>
+        {showPublish && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setShowPublish(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-3xl bg-background border border-border p-6 shadow-elevated"
+            >
+              <h3 className="font-display text-xl font-semibold tracking-tight">
+                Publish test
+              </h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Each student receives a unique randomized subset.
+              </p>
+              <div className="mt-5 space-y-4">
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">
+                    Title
+                  </label>
+                  <input
+                    value={testTitle}
+                    onChange={(e) => setTestTitle(e.target.value)}
+                    placeholder="e.g. Neural Networks · Viva 01"
+                    className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">
+                    Description (optional)
+                  </label>
+                  <input
+                    value={testDesc}
+                    onChange={(e) => setTestDesc(e.target.value)}
+                    placeholder="Short description"
+                    className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1.5">
+                      Pool size
+                    </label>
+                    <div className="px-4 py-2.5 rounded-xl bg-secondary text-sm font-mono">
+                      {selectedIds.size} questions
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1.5">
+                      Per student
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={perStudent}
+                      onChange={(e) =>
+                        setPerStudent(
+                          Math.min(50, Math.max(1, Number(e.target.value) || 1))
+                        )
+                      }
+                      className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-xs font-medium mb-1.5">
+                      Duration (minutes)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={duration}
+                      onChange={(e) =>
+                        setDuration(
+                          Math.min(
+                            180,
+                            Math.max(1, Number(e.target.value) || 1)
+                          )
+                        )
+                      }
+                      className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  onClick={() => setShowPublish(false)}
+                  className="text-sm font-medium px-4 py-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={publishTest}
+                  disabled={publishing}
+                  className="text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                >
+                  {publishing ? "Publishing…" : "Publish to classroom"}
+                </button>
+              </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
     </div>
   );
+}
+
+function StatusPill({ status }: { status: DocStatus }) {
+  const styles: Record<DocStatus, string> = {
+    uploaded: "bg-secondary text-muted-foreground",
+    parsing: "bg-warning/20 text-warning-foreground",
+    parsed: "bg-success/15 text-success",
+    failed: "bg-destructive/15 text-destructive",
+  };
+  return (
+    <span
+      className={`text-[10px] uppercase tracking-wide font-semibold px-2 py-0.5 rounded-full ${styles[status]}`}
+    >
+      {status}
+    </span>
+  );
+}
+
+function QuestionEditor({
+  q,
+  selected,
+  onToggleSelect,
+  onChange,
+  onSave,
+  onDelete,
+}: {
+  q: QuestionRow;
+  selected: boolean;
+  onToggleSelect: () => void;
+  onChange: (patch: Partial<QuestionRow>) => void;
+  onSave: () => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const diffStyles: Record<Difficulty, string> = {
+    easy: "bg-success/15 text-success",
+    medium: "bg-warning/20 text-warning-foreground",
+    hard: "bg-destructive/15 text-destructive",
+  };
+
+  return (
+    <div className="px-6 py-4">
+      <div className="flex items-start gap-3">
+        <button
+          onClick={onToggleSelect}
+          className={`mt-1 h-5 w-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
+            selected
+              ? "bg-foreground border-foreground text-primary-foreground"
+              : "border-border"
+          }`}
+          aria-label={selected ? "Remove from pool" : "Add to pool"}
+        >
+          {selected && (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M5 12l5 5L20 7"
+                stroke="currentColor"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
+        </button>
+
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-2 flex-wrap">
+            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-accent text-accent-foreground">
+              {q.topic ?? "—"}
+            </span>
+            <span
+              className={`text-xs font-medium px-2 py-0.5 rounded-full ${diffStyles[q.difficulty]}`}
+            >
+              {q.difficulty}
+            </span>
+            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-secondary text-muted-foreground uppercase tracking-wide">
+              {q.type}
+            </span>
+            <button
+              onClick={() => setOpen((v) => !v)}
+              className="ml-auto text-xs text-muted-foreground hover:text-foreground"
+            >
+              {open ? "Collapse" : "Edit"}
+            </button>
+          </div>
+          <p className="text-sm font-medium text-foreground">{q.prompt}</p>
+
+          {open && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              className="mt-4 space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-medium mb-1.5">
+                  Question
+                </label>
+                <textarea
+                  value={q.prompt}
+                  onChange={(e) => onChange({ prompt: e.target.value })}
+                  rows={2}
+                  className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">
+                    Topic
+                  </label>
+                  <input
+                    value={q.topic ?? ""}
+                    onChange={(e) => onChange({ topic: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">
+                    Difficulty
+                  </label>
+                  <select
+                    value={q.difficulty}
+                    onChange={(e) =>
+                      onChange({ difficulty: e.target.value as Difficulty })
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
+                  >
+                    <option value="easy">Easy</option>
+                    <option value="medium">Medium</option>
+                    <option value="hard">Hard</option>
+                  </select>
+                </div>
+              </div>
+
+              {q.type === "mcq" && q.options && (
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">
+                    Options (mark correct)
+                  </label>
+                  <div className="space-y-2">
+                    {q.options.map((o, i) => (
+                      <div key={i} className="flex items-center gap-2">
+                        <button
+                          onClick={() => onChange({ correct_option_index: i })}
+                          className={`h-7 w-7 rounded-lg flex items-center justify-center text-xs font-mono font-semibold flex-shrink-0 ${
+                            q.correct_option_index === i
+                              ? "bg-success text-success-foreground"
+                              : "bg-secondary text-foreground"
+                          }`}
+                        >
+                          {String.fromCharCode(65 + i)}
+                        </button>
+                        <input
+                          value={o}
+                          onChange={(e) => {
+                            const next = [...(q.options ?? [])];
+                            next[i] = e.target.value;
+                            onChange({ options: next });
+                          }}
+                          className="flex-1 px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium mb-1.5">
+                  Model answer
+                </label>
+                <textarea
+                  value={q.model_answer ?? ""}
+                  onChange={(e) => onChange({ model_answer: e.target.value })}
+                  rows={2}
+                  className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={onDelete}
+                  className="text-xs font-medium px-3 py-1.5 rounded-lg text-destructive hover:bg-destructive/10"
+                >
+                  Delete
+                </button>
+                <button
+                  onClick={onSave}
+                  className="text-xs font-medium px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground hover:opacity-90"
+                >
+                  Save changes
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function timeAgo(iso: string) {
+  const diff = Date.now() - new Date(iso).getTime();
+  const s = Math.floor(diff / 1000);
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
 }
