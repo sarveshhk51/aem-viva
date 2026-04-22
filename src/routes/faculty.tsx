@@ -43,12 +43,7 @@ const items: NavItem[] = [
     to: "/faculty/results",
     icon: (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-        <path
-          d="M3 3v18h18"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-        />
+        <path d="M3 3v18h18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
         <path
           d="M7 14l4-4 4 4 6-6"
           stroke="currentColor"
@@ -62,14 +57,6 @@ const items: NavItem[] = [
 ];
 
 export const Route = createFileRoute("/faculty")({
-  head: () => ({
-    meta: [{ title: "Faculty Dashboard — VivaAI" }],
-  }),
-  component: () => (
-    <DashboardShell
-      role="faculty"
-      items={items}
-      user={{ name: "Dr. Mehta", email: "mehta@vit.edu" }}
-    />
-  ),
+  head: () => ({ meta: [{ title: "Faculty Dashboard — VivaAI" }] }),
+  component: () => <DashboardShell role="faculty" items={items} />,
 });
