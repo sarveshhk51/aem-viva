@@ -1,6 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth, displayName } from "@/lib/auth";
 
 export const Route = createFileRoute("/student/")({
   component: JoinPage,
@@ -8,15 +11,67 @@ export const Route = createFileRoute("/student/")({
 
 const CODE_LEN = 6;
 
+interface JoinedClassroom {
+  enrollment_id: string;
+  classroom_id: string;
+  name: string;
+  code: string;
+  joined_at: string;
+}
+
 function JoinPage() {
   const navigate = useNavigate();
+  const { user, profile } = useAuth();
   const [digits, setDigits] = useState<string[]>(Array(CODE_LEN).fill(""));
   const [error, setError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [classes, setClasses] = useState<JoinedClassroom[]>([]);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
 
+  // Load my classrooms
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      const { data: enr } = await supabase
+        .from("enrollments")
+        .select("id,classroom_id,joined_at")
+        .eq("student_id", user.id)
+        .order("joined_at", { ascending: false });
+      if (!enr || enr.length === 0) {
+        if (!cancelled) setClasses([]);
+        return;
+      }
+      const ids = enr.map((e) => e.classroom_id);
+      const { data: cls } = await supabase
+        .from("classrooms")
+        .select("id,name,code")
+        .in("id", ids);
+      const map = new Map<string, { name: string; code: string }>();
+      (cls ?? []).forEach((c) => map.set(c.id, c));
+      if (cancelled) return;
+      setClasses(
+        enr
+          .filter((e) => map.has(e.classroom_id))
+          .map((e) => ({
+            enrollment_id: e.id,
+            classroom_id: e.classroom_id,
+            joined_at: e.joined_at,
+            name: map.get(e.classroom_id)!.name,
+            code: map.get(e.classroom_id)!.code,
+          }))
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, joining]);
+
   const onChange = (i: number, v: string) => {
-    const ch = v.replace(/[^a-zA-Z0-9]/g, "").slice(-1).toUpperCase();
+    const ch = v
+      .replace(/[^a-zA-Z0-9]/g, "")
+      .slice(-1)
+      .toUpperCase();
     const next = [...digits];
     next[i] = ch;
     setDigits(next);
@@ -44,23 +99,33 @@ function JoinPage() {
     refs.current[Math.min(text.length, CODE_LEN - 1)]?.focus();
   };
 
-  const join = () => {
+  const join = async () => {
     const code = digits.join("");
     if (code.length !== CODE_LEN) {
       setError("Please enter the full 6-character code.");
       return;
     }
     setJoining(true);
-    setTimeout(() => {
+    const { error: rpcErr } = await supabase.rpc("join_classroom_by_code", {
+      _code: code,
+    });
+    if (rpcErr) {
+      setError(rpcErr.message);
       setJoining(false);
-      navigate({ to: "/student/tests" });
-    }, 700);
+      return;
+    }
+    toast.success("Joined classroom.");
+    setDigits(Array(CODE_LEN).fill(""));
+    setJoining(false);
+    navigate({ to: "/student/tests" });
   };
+
+  const studentName = displayName(profile, user?.email).split(" ")[0];
 
   return (
     <div className="max-w-xl mx-auto py-8">
       <header className="text-center mb-10">
-        <p className="text-sm text-muted-foreground">Welcome back, Ada</p>
+        <p className="text-sm text-muted-foreground">Welcome back, {studentName}</p>
         <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight mt-1">
           Join a classroom
         </h1>
@@ -118,9 +183,41 @@ function JoinPage() {
         </button>
       </motion.div>
 
-      <p className="mt-6 text-center text-xs text-muted-foreground">
-        Try <span className="font-mono text-foreground">VIT7K2</span> for a demo.
-      </p>
+      {classes.length > 0 && (
+        <div className="mt-10">
+          <h2 className="font-display font-semibold mb-3 px-1">Your classrooms</h2>
+          <div className="rounded-3xl bg-background border border-border overflow-hidden divide-y divide-border">
+            {classes.map((c) => (
+              <div
+                key={c.enrollment_id}
+                className="px-5 py-4 flex items-center justify-between"
+              >
+                <div>
+                  <div className="text-sm font-medium">{c.name}</div>
+                  <div className="text-xs text-muted-foreground font-mono mt-0.5">
+                    {c.code}
+                  </div>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  joined {timeAgo(c.joined_at)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
+}
+
+function timeAgo(iso: string) {
+  const diff = Date.now() - new Date(iso).getTime();
+  const s = Math.floor(diff / 1000);
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
 }
