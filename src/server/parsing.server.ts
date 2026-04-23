@@ -93,7 +93,8 @@ function bytesToLatin1(bytes: Uint8Array): string {
 async function inflate(data: Uint8Array): Promise<Uint8Array> {
   // Use the platform DecompressionStream (available in Workers).
   const ds = new (globalThis as any).DecompressionStream("deflate");
-  const stream = new Response(data).body!.pipeThrough(ds);
+  const ab = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+  const stream = new Response(ab).body!.pipeThrough(ds);
   const buf = await new Response(stream).arrayBuffer();
   return new Uint8Array(buf);
 }
