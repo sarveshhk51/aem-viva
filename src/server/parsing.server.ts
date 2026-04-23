@@ -1,5 +1,5 @@
 // Server-only document parsing for PDF and PPTX.
-// Runs inside the Worker SSR runtime (no native deps).
+// Runs inside the Worker SSR runtime (no native deps, no pdfjs).
 
 import JSZip from "jszip";
 
@@ -12,41 +12,119 @@ export interface ParsedDocument {
 const MAX_PAGES = 50;
 
 /**
- * Parse a PDF buffer using pdfjs-dist legacy build (pure JS, Worker-safe).
+ * Lightweight PDF text extractor that works in Cloudflare Workers.
+ * Decompresses FlateDecode streams and extracts text from BT/ET blocks.
+ * Handles most digitally-generated PDFs; scanned PDFs (image-only) won't yield text.
  */
 export async function parsePdf(buffer: ArrayBuffer): Promise<ParsedDocument> {
-  // Dynamic import keeps this off the client bundle.
-  // The "legacy" build avoids worker requirements.
-  const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  // Disable the worker — we run inline.
-  if (pdfjs.GlobalWorkerOptions) pdfjs.GlobalWorkerOptions.workerSrc = "";
-
-  const loadingTask = pdfjs.getDocument({
-    data: new Uint8Array(buffer),
-    disableFontFace: true,
-    isEvalSupported: false,
-    useSystemFonts: false,
-  });
-  const doc = await loadingTask.promise;
-  const total = Math.min(doc.numPages, MAX_PAGES);
+  const bytes = new Uint8Array(buffer);
   const pages: { index: number; text: string }[] = [];
 
-  for (let i = 1; i <= total; i++) {
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    const text = content.items
-      .map((it: any) => ("str" in it ? it.str : ""))
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    pages.push({ index: i, text });
+  // Find all stream...endstream blocks
+  const streams = extractStreams(bytes);
+  let pageIndex = 0;
+
+  for (const stream of streams) {
+    if (pageIndex >= MAX_PAGES) break;
+    let data = stream.data;
+    if (stream.flate) {
+      try {
+        data = await inflate(data);
+      } catch {
+        continue;
+      }
+    }
+    const text = extractTextFromContentStream(data);
+    if (text.trim().length > 0) {
+      pageIndex++;
+      pages.push({ index: pageIndex, text });
+    }
+  }
+
+  if (pages.length === 0) {
+    pages.push({
+      index: 1,
+      text: "(No extractable text found. The PDF may be scanned/image-based.)",
+    });
   }
 
   return {
-    text: pages.map((p) => p.text).join("\n\n"),
-    pageCount: doc.numPages,
+    text: pages.map((p) => `[Page ${p.index}] ${p.text}`).join("\n\n"),
+    pageCount: pages.length,
     pages,
   };
+}
+
+interface RawStream {
+  data: Uint8Array;
+  flate: boolean;
+}
+
+function extractStreams(bytes: Uint8Array): RawStream[] {
+  const out: RawStream[] = [];
+  const text = bytesToLatin1(bytes);
+  const re = /<<([\s\S]*?)>>\s*stream\r?\n/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const dict = m[1];
+    const startIdx = m.index + m[0].length;
+    const endMarker = "\nendstream";
+    const endIdx = text.indexOf(endMarker, startIdx);
+    if (endIdx === -1) continue;
+    const slice = bytes.slice(startIdx, endIdx);
+    const flate = /\/FlateDecode/.test(dict);
+    out.push({ data: slice, flate });
+  }
+  return out;
+}
+
+function bytesToLatin1(bytes: Uint8Array): string {
+  let s = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    s += String.fromCharCode.apply(
+      null,
+      Array.from(bytes.subarray(i, i + chunk))
+    );
+  }
+  return s;
+}
+
+async function inflate(data: Uint8Array): Promise<Uint8Array> {
+  // Use the platform DecompressionStream (available in Workers).
+  const ds = new (globalThis as any).DecompressionStream("deflate");
+  const stream = new Response(data).body!.pipeThrough(ds);
+  const buf = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+function extractTextFromContentStream(data: Uint8Array): string {
+  const s = bytesToLatin1(data);
+  const out: string[] = [];
+  // Match (text) Tj  and  [(a)(b)] TJ
+  const reTj = /\(((?:\\.|[^\\()])*)\)\s*Tj/g;
+  const reTJ = /\[((?:\\.|[^\]])*)\]\s*TJ/g;
+  let m: RegExpExecArray | null;
+  while ((m = reTj.exec(s)) !== null) out.push(decodePdfString(m[1]));
+  while ((m = reTJ.exec(s)) !== null) {
+    const inner = m[1];
+    const parts: string[] = [];
+    const re = /\(((?:\\.|[^\\()])*)\)/g;
+    let mm: RegExpExecArray | null;
+    while ((mm = re.exec(inner)) !== null) parts.push(decodePdfString(mm[1]));
+    out.push(parts.join(""));
+  }
+  return out.join(" ").replace(/\s+/g, " ").trim();
+}
+
+function decodePdfString(s: string): string {
+  return s
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, "\r")
+    .replace(/\\t/g, "\t")
+    .replace(/\\\(/g, "(")
+    .replace(/\\\)/g, ")")
+    .replace(/\\\\/g, "\\");
 }
 
 /**
@@ -66,7 +144,6 @@ export async function parsePptx(buffer: ArrayBuffer): Promise<ParsedDocument> {
   const slice = slideFiles.slice(0, MAX_PAGES);
   for (let i = 0; i < slice.length; i++) {
     const xml = await zip.files[slice[i]].async("string");
-    // Extract every <a:t>...</a:t> body.
     const matches = Array.from(xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g));
     const text = matches
       .map((m) => decodeXmlEntities(m[1]))
