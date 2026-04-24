@@ -16,7 +16,12 @@ export type Database = {
     Tables: {
       attempt_questions: {
         Row: {
+          ai_feedback: string | null
+          ai_score: number | null
+          answered_at: string | null
           attempt_id: string
+          faculty_remark: string | null
+          faculty_score: number | null
           id: string
           is_correct: boolean | null
           order_index: number
@@ -24,9 +29,15 @@ export type Database = {
           selected_index: number | null
           shuffled_correct_index: number | null
           shuffled_options: Json | null
+          transcript: string | null
         }
         Insert: {
+          ai_feedback?: string | null
+          ai_score?: number | null
+          answered_at?: string | null
           attempt_id: string
+          faculty_remark?: string | null
+          faculty_score?: number | null
           id?: string
           is_correct?: boolean | null
           order_index: number
@@ -34,9 +45,15 @@ export type Database = {
           selected_index?: number | null
           shuffled_correct_index?: number | null
           shuffled_options?: Json | null
+          transcript?: string | null
         }
         Update: {
+          ai_feedback?: string | null
+          ai_score?: number | null
+          answered_at?: string | null
           attempt_id?: string
+          faculty_remark?: string | null
+          faculty_score?: number | null
           id?: string
           is_correct?: boolean | null
           order_index?: number
@@ -44,6 +61,7 @@ export type Database = {
           selected_index?: number | null
           shuffled_correct_index?: number | null
           shuffled_options?: Json | null
+          transcript?: string | null
         }
         Relationships: [
           {
@@ -58,6 +76,41 @@ export type Database = {
             columns: ["question_id"]
             isOneToOne: false
             referencedRelation: "questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      attempt_snapshots: {
+        Row: {
+          ai_notes: string | null
+          ai_verdict: string | null
+          attempt_id: string
+          created_at: string
+          id: string
+          storage_path: string
+        }
+        Insert: {
+          ai_notes?: string | null
+          ai_verdict?: string | null
+          attempt_id: string
+          created_at?: string
+          id?: string
+          storage_path: string
+        }
+        Update: {
+          ai_notes?: string | null
+          ai_verdict?: string | null
+          attempt_id?: string
+          created_at?: string
+          id?: string
+          storage_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "attempt_snapshots_attempt_id_fkey"
+            columns: ["attempt_id"]
+            isOneToOne: false
+            referencedRelation: "attempts"
             referencedColumns: ["id"]
           },
         ]
@@ -367,6 +420,41 @@ export type Database = {
           },
         ]
       }
+      test_queue: {
+        Row: {
+          id: string
+          joined_at: string
+          position: number
+          status: string
+          student_id: string
+          test_id: string
+        }
+        Insert: {
+          id?: string
+          joined_at?: string
+          position: number
+          status?: string
+          student_id: string
+          test_id: string
+        }
+        Update: {
+          id?: string
+          joined_at?: string
+          position?: number
+          status?: string
+          student_id?: string
+          test_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "test_queue_test_id_fkey"
+            columns: ["test_id"]
+            isOneToOne: false
+            referencedRelation: "tests"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tests: {
         Row: {
           classroom_id: string
@@ -482,6 +570,7 @@ export type Database = {
         Args: { _n: number; _pool: string[] }
         Returns: string[]
       }
+      claim_active_slot: { Args: { _test_id: string }; Returns: boolean }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -490,6 +579,8 @@ export type Database = {
         Returns: boolean
       }
       join_classroom_by_code: { Args: { _code: string }; Returns: string }
+      join_test_queue: { Args: { _test_id: string }; Returns: number }
+      release_active_slot: { Args: { _test_id: string }; Returns: undefined }
       request_resume: {
         Args: { _attempt_id: string; _reason: string }
         Returns: string

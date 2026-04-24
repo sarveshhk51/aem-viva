@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName, type Profile } from "@/lib/auth";
 
@@ -27,12 +28,30 @@ interface AttemptRow {
   student_name: string;
 }
 
+interface AnswerRow {
+  id: string;
+  attempt_id: string;
+  order_index: number;
+  question_id: string;
+  prompt: string;
+  topic: string | null;
+  model_answer: string | null;
+  transcript: string | null;
+  ai_score: number | null;
+  ai_feedback: string | null;
+  faculty_score: number | null;
+  faculty_remark: string | null;
+}
+
 function ResultsPage() {
   const { user } = useAuth();
   const [tests, setTests] = useState<TestRow[]>([]);
   const [activeTest, setActiveTest] = useState<TestRow | null>(null);
   const [attempts, setAttempts] = useState<AttemptRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [openStudent, setOpenStudent] = useState<string | null>(null);
+  const [answers, setAnswers] = useState<AnswerRow[]>([]);
+  const [loadingAnswers, setLoadingAnswers] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -110,14 +129,73 @@ function ResultsPage() {
     };
   }, [activeTest]);
 
+  const loadAnswers = async (attemptId: string) => {
+    setLoadingAnswers(true);
+    const { data: aqs } = await supabase
+      .from("attempt_questions")
+      .select(
+        "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark"
+      )
+      .eq("attempt_id", attemptId)
+      .order("order_index", { ascending: true });
+    const qIds = Array.from(new Set((aqs ?? []).map((a) => a.question_id)));
+    const { data: qs } = await supabase
+      .from("questions")
+      .select("id,prompt,topic,model_answer")
+      .in("id", qIds);
+    const qMap = new Map<string, { prompt: string; topic: string | null; model_answer: string | null }>();
+    (qs ?? []).forEach((q) =>
+      qMap.set(q.id, { prompt: q.prompt, topic: q.topic, model_answer: q.model_answer })
+    );
+    setAnswers(
+      (aqs ?? []).map((a) => {
+        const meta = qMap.get(a.question_id);
+        return {
+          id: a.id,
+          attempt_id: a.attempt_id,
+          order_index: a.order_index,
+          question_id: a.question_id,
+          prompt: meta?.prompt ?? "(missing)",
+          topic: meta?.topic ?? null,
+          model_answer: meta?.model_answer ?? null,
+          transcript: a.transcript,
+          ai_score: a.ai_score === null ? null : Number(a.ai_score),
+          ai_feedback: a.ai_feedback,
+          faculty_score: a.faculty_score === null ? null : Number(a.faculty_score),
+          faculty_remark: a.faculty_remark,
+        };
+      })
+    );
+    setLoadingAnswers(false);
+  };
+
+  const openAttempt = async (a: AttemptRow) => {
+    setOpenStudent(a.id);
+    await loadAnswers(a.id);
+  };
+
+  const updateAnswer = (id: string, patch: Partial<AnswerRow>) =>
+    setAnswers((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  const saveOverride = async (a: AnswerRow) => {
+    const { error } = await supabase
+      .from("attempt_questions")
+      .update({
+        faculty_score: a.faculty_score,
+        faculty_remark: a.faculty_remark,
+      })
+      .eq("id", a.id);
+    if (error) toast.error(error.message);
+    else toast.success("Saved.");
+  };
+
   const stats = useMemo(() => {
     const submitted = attempts.filter(
       (a) => a.status === "submitted" && a.score_pct !== null
     );
     const scores = submitted.map((a) => Number(a.score_pct));
     const avg = scores.length
-      ? Math.round((scores.reduce((s, n) => s + n, 0) / scores.length) * 10) /
-        10
+      ? Math.round((scores.reduce((s, n) => s + n, 0) / scores.length) * 10) / 10
       : 0;
     const high = scores.length ? Math.max(...scores) : 0;
     const completion = attempts.length
@@ -132,15 +210,16 @@ function ResultsPage() {
         <div>
           <p className="text-sm text-muted-foreground">Results</p>
           <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight">
-            Test analytics
+            Viva analytics
           </h1>
         </div>
         {tests.length > 0 && (
           <select
             value={activeTest?.id ?? ""}
-            onChange={(e) =>
-              setActiveTest(tests.find((t) => t.id === e.target.value) ?? null)
-            }
+            onChange={(e) => {
+              setOpenStudent(null);
+              setActiveTest(tests.find((t) => t.id === e.target.value) ?? null);
+            }}
             className="px-4 py-2.5 rounded-xl bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
           >
             {tests.map((t) => (
@@ -153,13 +232,9 @@ function ResultsPage() {
       </header>
 
       {loading ? (
-        <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
-          Loading…
-        </div>
+        <Card text="Loading…" />
       ) : tests.length === 0 ? (
-        <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
-          No tests yet. Publish a test from the Generate page.
-        </div>
+        <Card text="No tests yet. Publish a test from the Generate page." />
       ) : (
         <>
           <div className="grid md:grid-cols-3 gap-4">
@@ -173,7 +248,7 @@ function ResultsPage() {
           </div>
 
           <div className="rounded-3xl bg-background border border-border overflow-hidden">
-            <div className="px-6 py-4 border-b border-border flex items-center justify-between">
+            <div className="px-6 py-4 border-b border-border">
               <h2 className="font-display font-semibold">Leaderboard</h2>
             </div>
             {attempts.length === 0 ? (
@@ -183,54 +258,153 @@ function ResultsPage() {
             ) : (
               <div className="divide-y divide-border">
                 {attempts.map((a, i) => (
-                  <motion.div
-                    key={a.id}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: i * 0.03 }}
-                    className="px-6 py-4 flex items-center gap-4"
-                  >
-                    <div
-                      className={`h-7 w-7 rounded-full flex items-center justify-center text-xs font-semibold ${
-                        i === 0 && a.status === "submitted"
-                          ? "bg-foreground text-primary-foreground"
-                          : "bg-secondary text-foreground"
-                      }`}
+                  <div key={a.id}>
+                    <motion.button
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: i * 0.03 }}
+                      onClick={() => (openStudent === a.id ? setOpenStudent(null) : openAttempt(a))}
+                      className="w-full px-6 py-4 flex items-center gap-4 hover:bg-secondary/40 transition-colors text-left"
                     >
-                      {i + 1}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium">{a.student_name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {a.status === "submitted"
-                          ? `${a.correct_count ?? 0}/${a.total_questions} correct`
-                          : a.status.replace("_", " ")}
+                      <div
+                        className={`h-7 w-7 rounded-full flex items-center justify-center text-xs font-semibold ${
+                          i === 0 && a.status === "submitted"
+                            ? "bg-foreground text-primary-foreground"
+                            : "bg-secondary text-foreground"
+                        }`}
+                      >
+                        {i + 1}
                       </div>
-                    </div>
-                    <div className="flex items-center gap-3 w-48">
-                      <div className="flex-1 h-1.5 rounded-full bg-secondary overflow-hidden">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{
-                            width: `${Number(a.score_pct ?? 0)}%`,
-                          }}
-                          transition={{ duration: 0.6, delay: 0.1 + i * 0.04 }}
-                          className="h-full bg-[var(--gradient-primary)]"
-                        />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-medium">{a.student_name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {a.status === "submitted"
+                            ? `${a.total_questions} questions answered`
+                            : a.status.replace("_", " ")}
+                        </div>
                       </div>
-                      <div className="font-display font-semibold text-sm w-12 text-right">
-                        {a.score_pct !== null
-                          ? `${Math.round(Number(a.score_pct))}%`
-                          : "—"}
+                      <div className="flex items-center gap-3 w-48">
+                        <div className="flex-1 h-1.5 rounded-full bg-secondary overflow-hidden">
+                          <motion.div
+                            initial={{ width: 0 }}
+                            animate={{ width: `${Number(a.score_pct ?? 0)}%` }}
+                            transition={{ duration: 0.6, delay: 0.1 + i * 0.04 }}
+                            className="h-full bg-[var(--gradient-primary)]"
+                          />
+                        </div>
+                        <div className="font-display font-semibold text-sm w-12 text-right">
+                          {a.score_pct !== null ? `${Math.round(Number(a.score_pct))}%` : "—"}
+                        </div>
                       </div>
-                    </div>
-                  </motion.div>
+                      <span className="text-xs text-muted-foreground">
+                        {openStudent === a.id ? "▴" : "▾"}
+                      </span>
+                    </motion.button>
+
+                    {openStudent === a.id && (
+                      <div className="px-6 py-5 border-t border-border bg-surface/50 space-y-3">
+                        {loadingAnswers ? (
+                          <div className="text-sm text-muted-foreground">Loading answers…</div>
+                        ) : answers.length === 0 ? (
+                          <div className="text-sm text-muted-foreground">No answers recorded.</div>
+                        ) : (
+                          answers.map((ans) => (
+                            <AnswerCard
+                              key={ans.id}
+                              answer={ans}
+                              onChange={(patch) => updateAnswer(ans.id, patch)}
+                              onSave={() => saveOverride(ans)}
+                            />
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             )}
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+function AnswerCard({
+  answer,
+  onChange,
+  onSave,
+}: {
+  answer: AnswerRow;
+  onChange: (patch: Partial<AnswerRow>) => void;
+  onSave: () => void;
+}) {
+  const aiScore = answer.ai_score ?? 0;
+  return (
+    <div className="rounded-2xl bg-background border border-border p-5">
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <div className="text-xs text-muted-foreground">
+          Q{answer.order_index + 1}{answer.topic ? ` · ${answer.topic}` : ""}
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
+            AI {Math.round(aiScore)}%
+          </span>
+          {answer.faculty_score !== null && (
+            <span className="px-2 py-0.5 rounded-full bg-foreground text-primary-foreground font-medium">
+              Final {Math.round(answer.faculty_score)}%
+            </span>
+          )}
+        </div>
+      </div>
+      <p className="text-sm font-medium">{answer.prompt}</p>
+
+      <div className="mt-3 grid md:grid-cols-2 gap-3">
+        <div className="rounded-xl bg-surface border border-border p-3">
+          <div className="text-xs font-medium text-muted-foreground mb-1">Student answer</div>
+          <p className="text-sm whitespace-pre-wrap">{answer.transcript || <span className="text-muted-foreground italic">— no spoken response —</span>}</p>
+        </div>
+        <div className="rounded-xl bg-surface border border-border p-3">
+          <div className="text-xs font-medium text-muted-foreground mb-1">Model answer</div>
+          <p className="text-sm whitespace-pre-wrap">{answer.model_answer ?? "—"}</p>
+        </div>
+      </div>
+
+      {answer.ai_feedback && (
+        <div className="mt-3 text-xs text-muted-foreground italic">
+          AI feedback: {answer.ai_feedback}
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <label className="text-xs text-muted-foreground">Override:</label>
+        <input
+          type="number"
+          min={0}
+          max={100}
+          value={answer.faculty_score ?? ""}
+          onChange={(e) =>
+            onChange({
+              faculty_score: e.target.value === "" ? null : Number(e.target.value),
+            })
+          }
+          placeholder={`${Math.round(aiScore)}`}
+          className="w-20 px-3 py-1.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+        />
+        <input
+          type="text"
+          value={answer.faculty_remark ?? ""}
+          onChange={(e) => onChange({ faculty_remark: e.target.value })}
+          placeholder="Remark (optional)"
+          className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+        />
+        <button
+          onClick={onSave}
+          className="text-xs font-medium px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground hover:opacity-90"
+        >
+          Save
+        </button>
+      </div>
     </div>
   );
 }
@@ -247,10 +421,16 @@ function Stat({
   return (
     <div className="rounded-2xl bg-background border border-border p-6 shadow-soft">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-2 font-display text-4xl font-semibold tracking-tight">
-        {value}
-      </div>
+      <div className="mt-2 font-display text-4xl font-semibold tracking-tight">{value}</div>
       {sub && <div className="mt-1 text-xs text-muted-foreground">{sub}</div>}
+    </div>
+  );
+}
+
+function Card({ text }: { text: string }) {
+  return (
+    <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
+      {text}
     </div>
   );
 }

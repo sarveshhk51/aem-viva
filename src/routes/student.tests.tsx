@@ -4,6 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import {
+  evaluateAttemptQuestionFn,
+  analyzeSnapshotFn,
+} from "@/server/documents.functions";
 
 export const Route = createFileRoute("/student/tests")({
   component: TestPage,
@@ -24,12 +28,11 @@ interface AttemptQuestion {
   id: string;
   order_index: number;
   question_id: string;
-  selected_index: number | null;
-  shuffled_options: string[] | null;
-  // joined
   prompt: string;
-  type: "mcq" | "descriptive";
   topic: string | null;
+  transcript: string | null;
+  ai_score: number | null;
+  ai_feedback: string | null;
 }
 
 interface ActiveAttempt {
@@ -44,24 +47,70 @@ interface ActiveAttempt {
 
 type ViolationType = "tab_switch" | "blur" | "fullscreen_exit" | "other";
 
+// ------------ Web Speech wrapper ------------
+type WebkitWindow = typeof window & {
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+};
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean; length: number }> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+function getSpeechRecognition(): SpeechRecognitionLike | null {
+  const w = window as WebkitWindow;
+  const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  if (!Ctor) return null;
+  const inst = new Ctor();
+  inst.continuous = true;
+  inst.interimResults = true;
+  inst.lang = "en-IN";
+  return inst;
+}
+
 function TestPage() {
   const { user } = useAuth();
   const [tests, setTests] = useState<PublishedTest[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Queue state
+  const [queueTest, setQueueTest] = useState<PublishedTest | null>(null);
+  const [myPos, setMyPos] = useState<number | null>(null);
+  const [aheadOfMe, setAheadOfMe] = useState<number>(0);
+  const [activeStudentName, setActiveStudentName] = useState<string | null>(null);
+
+  // Attempt state
   const [starting, setStarting] = useState(false);
   const [attempt, setAttempt] = useState<ActiveAttempt | null>(null);
   const [idx, setIdx] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [score, setScore] = useState<number | null>(null);
-  const [violations, setViolations] = useState(0);
   const [paused, setPaused] = useState(false);
   const [locked, setLocked] = useState(false);
-  const [resumePending, setResumePending] = useState(false);
+
+  // Voice state
+  const [listening, setListening] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState("");
+  const [evaluating, setEvaluating] = useState(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const finalRef = useRef<string>("");
+
+  // Webcam
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
   const attemptRef = useRef<ActiveAttempt | null>(null);
   const submittedRef = useRef(false);
 
-  // Load published tests for student's classrooms
+  // ----- Load published tests -----
   const reloadTests = useCallback(async () => {
     if (!user) return;
     setLoading(true);
@@ -110,16 +159,13 @@ function TestPage() {
     void reloadTests();
   }, [reloadTests]);
 
-  // Realtime: refresh tests on publish events
   useEffect(() => {
     const channel = supabase
       .channel("student-tests")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "tests" },
-        () => {
-          void reloadTests();
-        }
+        () => void reloadTests()
       )
       .subscribe();
     return () => {
@@ -127,7 +173,6 @@ function TestPage() {
     };
   }, [reloadTests]);
 
-  // Keep ref in sync
   useEffect(() => {
     attemptRef.current = attempt;
   }, [attempt]);
@@ -135,16 +180,78 @@ function TestPage() {
     submittedRef.current = submitted;
   }, [submitted]);
 
-  // Timer
+  // ----- Queue subscription -----
+  const refreshQueue = useCallback(
+    async (testId: string) => {
+      if (!user) return;
+      const { data } = await supabase
+        .from("test_queue")
+        .select("student_id,position,status")
+        .eq("test_id", testId)
+        .order("position", { ascending: true });
+      const rows = data ?? [];
+      const me = rows.find((r) => r.student_id === user.id);
+      setMyPos(me?.position ?? null);
+      const active = rows.find((r) => r.status === "active");
+      const waitingAhead = rows.filter(
+        (r) => r.status === "waiting" && me && r.position < me.position
+      ).length;
+      setAheadOfMe((active && active.student_id !== user.id ? 1 : 0) + waitingAhead);
+
+      // Look up active student name (best effort)
+      if (active && active.student_id !== user.id) {
+        const { data: prof } = await supabase
+          .from("profiles")
+          .select("full_name,email")
+          .eq("id", active.student_id)
+          .maybeSingle();
+        setActiveStudentName(
+          prof?.full_name?.trim() ||
+            prof?.email?.split("@")[0] ||
+            "another student"
+        );
+      } else {
+        setActiveStudentName(null);
+      }
+
+      // If I'm front of queue and nobody active, auto-claim and start
+      if (me && me.status === "waiting" && !active) {
+        const { data: claimed } = await supabase.rpc("claim_active_slot", {
+          _test_id: testId,
+        });
+        if (claimed === true && queueTest) {
+          await beginAttempt(queueTest);
+        }
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user, queueTest]
+  );
+
+  useEffect(() => {
+    if (!queueTest) return;
+    void refreshQueue(queueTest.id);
+    const ch = supabase
+      .channel(`queue-${queueTest.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "test_queue", filter: `test_id=eq.${queueTest.id}` },
+        () => void refreshQueue(queueTest.id)
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(ch);
+    };
+  }, [queueTest, refreshQueue]);
+
+  // ----- Timer -----
   useEffect(() => {
     if (!attempt || submitted || locked) return;
     const tick = () => {
       const ms = new Date(attempt.ends_at).getTime() - Date.now();
       const s = Math.max(0, Math.floor(ms / 1000));
       setSecondsLeft(s);
-      if (s <= 0) {
-        void submitAttempt(true);
-      }
+      if (s <= 0) void submitAttempt(true);
     };
     tick();
     const t = setInterval(tick, 1000);
@@ -152,46 +259,34 @@ function TestPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt, submitted, locked]);
 
-  // Anti-cheat
+  // ----- Anti-cheat (tab/blur/fullscreen) -----
   useEffect(() => {
     if (!attempt || submitted || locked) return;
-
     const logViolation = async (type: ViolationType) => {
-      setViolations((v) => v + 1);
       const a = attemptRef.current;
       if (!a) return;
       await supabase
         .from("violations")
         .insert({ attempt_id: a.id, type, details: { at: Date.now() } });
     };
-
     const triggerPause = async (type: ViolationType) => {
       const a = attemptRef.current;
       if (!a || submittedRef.current) return;
       await logViolation(type);
       setPaused(true);
-      // Move attempt to paused via request_resume RPC
       const { error } = await supabase.rpc("request_resume", {
         _attempt_id: a.id,
         _reason: `Auto: ${type}`,
       });
-      if (error) {
-        toast.error(error.message);
-      } else {
-        setResumePending(true);
-      }
+      if (error) toast.error(error.message);
     };
-
     const onVis = () => {
       if (document.hidden) void triggerPause("tab_switch");
     };
-    const onBlur = () => {
-      void triggerPause("blur");
-    };
+    const onBlur = () => void triggerPause("blur");
     const onFs = () => {
       if (!document.fullscreenElement) void triggerPause("fullscreen_exit");
     };
-
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("blur", onBlur);
     document.addEventListener("fullscreenchange", onFs);
@@ -202,29 +297,22 @@ function TestPage() {
     };
   }, [attempt, submitted, locked]);
 
-  // Realtime watch for resume approval / locking
+  // ----- Realtime: faculty resume / lock -----
   useEffect(() => {
     if (!attempt) return;
     const channel = supabase
       .channel(`attempt-${attempt.id}`)
       .on(
         "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "attempts",
-          filter: `id=eq.${attempt.id}`,
-        },
+        { event: "UPDATE", schema: "public", table: "attempts", filter: `id=eq.${attempt.id}` },
         (payload) => {
           const newRow = payload.new as { status: ActiveAttempt["status"] };
           if (newRow.status === "in_progress") {
             setPaused(false);
-            setResumePending(false);
             toast.success("Resume approved by faculty.");
           } else if (newRow.status === "locked") {
             setLocked(true);
             setPaused(false);
-            setResumePending(false);
             toast.error("Faculty denied resume — attempt locked.");
           }
         }
@@ -235,21 +323,143 @@ function TestPage() {
     };
   }, [attempt]);
 
-  const startAttempt = async (test: PublishedTest) => {
+  // ----- Webcam start + snapshot loop -----
+  useEffect(() => {
+    if (!attempt || submitted || locked) return;
+    let cancelled = false;
+    let snapTimer: ReturnType<typeof setInterval> | null = null;
+
+    (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: 320, height: 240 },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => undefined);
+        }
+        // Capture every 12s
+        snapTimer = setInterval(() => void captureAndUpload(), 12000);
+        // First snapshot after 4s (let camera warm up)
+        setTimeout(() => void captureAndUpload(), 4000);
+      } catch {
+        toast.error("Camera access denied — required for proctoring.");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (snapTimer) clearInterval(snapTimer);
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt, submitted, locked]);
+
+  const captureAndUpload = async () => {
+    const a = attemptRef.current;
+    if (!a || !user || !videoRef.current || !canvasRef.current) return;
+    const v = videoRef.current;
+    const c = canvasRef.current;
+    if (v.videoWidth === 0) return;
+    c.width = 320;
+    c.height = 240;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(v, 0, 0, 320, 240);
+    const dataUrl = c.toDataURL("image/jpeg", 0.6);
+    const blob = await (await fetch(dataUrl)).blob();
+    const path = `${user.id}/${a.id}/${Date.now()}.jpg`;
+    const { error: upErr } = await supabase.storage
+      .from("viva-snapshots")
+      .upload(path, blob, { contentType: "image/jpeg" });
+    if (upErr) return;
+    try {
+      await analyzeSnapshotFn({
+        data: { attemptId: a.id, imageDataUrl: dataUrl, storagePath: path },
+      });
+    } catch {
+      /* ignore vision errors */
+    }
+  };
+
+  // ----- Speech recognition controls -----
+  const startListening = () => {
+    const rec = recognitionRef.current ?? getSpeechRecognition();
+    if (!rec) {
+      toast.error("Speech recognition unsupported. Use Chrome or Edge.");
+      return;
+    }
+    finalRef.current = "";
+    setLiveTranscript("");
+    rec.onresult = (e) => {
+      let interim = "";
+      let final = finalRef.current;
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        const txt = res[0].transcript;
+        if (res.isFinal) final += txt + " ";
+        else interim += txt;
+      }
+      finalRef.current = final;
+      setLiveTranscript(final + interim);
+    };
+    rec.onerror = (e) => {
+      if (e.error !== "no-speech" && e.error !== "aborted") {
+        toast.error(`Mic error: ${e.error}`);
+      }
+    };
+    rec.onend = () => {
+      // Auto-restart while user is "listening" to keep continuous capture
+      if (recognitionRef.current && listening) {
+        try {
+          rec.start();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    recognitionRef.current = rec;
+    try {
+      rec.start();
+      setListening(true);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const stopListening = () => {
+    setListening(false);
+    const rec = recognitionRef.current;
+    if (rec) {
+      rec.onend = null;
+      try {
+        rec.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  // ----- Begin attempt (called from queue claim) -----
+  const beginAttempt = async (test: PublishedTest) => {
     setStarting(true);
     try {
-      // Try fullscreen (may be blocked in iframe — soft fail)
       try {
         await document.documentElement.requestFullscreen?.();
       } catch {
         /* ignore */
       }
-
       const { data: attemptId, error } = await supabase.rpc("start_attempt", {
         _test_id: test.id,
       });
       if (error || !attemptId) throw new Error(error?.message ?? "Could not start");
-
       const { data: attemptRow } = await supabase
         .from("attempts")
         .select("id,test_id,status,ends_at")
@@ -259,44 +469,28 @@ function TestPage() {
 
       const { data: aqRows } = await supabase
         .from("attempt_questions")
-        .select(
-          "id,order_index,question_id,selected_index,shuffled_options"
-        )
+        .select("id,order_index,question_id,transcript,ai_score,ai_feedback")
         .eq("attempt_id", attemptId as string)
         .order("order_index", { ascending: true });
 
       const qIds = (aqRows ?? []).map((r) => r.question_id);
       const { data: qRows } = await supabase
         .from("questions")
-        .select("id,prompt,type,topic")
+        .select("id,prompt,topic")
         .in("id", qIds);
-      const qMap = new Map<
-        string,
-        { prompt: string; type: "mcq" | "descriptive"; topic: string | null }
-      >();
-      (qRows ?? []).forEach((q) =>
-        qMap.set(q.id, {
-          prompt: q.prompt,
-          type: q.type as "mcq" | "descriptive",
-          topic: q.topic,
-        })
-      );
+      const qMap = new Map<string, { prompt: string; topic: string | null }>();
+      (qRows ?? []).forEach((q) => qMap.set(q.id, { prompt: q.prompt, topic: q.topic }));
 
-      const questions: AttemptQuestion[] = (aqRows ?? []).map((r) => {
-        const meta = qMap.get(r.question_id);
-        return {
-          id: r.id,
-          order_index: r.order_index,
-          question_id: r.question_id,
-          selected_index: r.selected_index,
-          shuffled_options: Array.isArray(r.shuffled_options)
-            ? (r.shuffled_options as string[])
-            : null,
-          prompt: meta?.prompt ?? "(missing)",
-          type: meta?.type ?? "mcq",
-          topic: meta?.topic ?? null,
-        };
-      });
+      const questions: AttemptQuestion[] = (aqRows ?? []).map((r) => ({
+        id: r.id,
+        order_index: r.order_index,
+        question_id: r.question_id,
+        prompt: qMap.get(r.question_id)?.prompt ?? "(missing)",
+        topic: qMap.get(r.question_id)?.topic ?? null,
+        transcript: r.transcript,
+        ai_score: r.ai_score === null ? null : Number(r.ai_score),
+        ai_feedback: r.ai_feedback,
+      }));
 
       setAttempt({
         id: attemptRow.id,
@@ -308,11 +502,11 @@ function TestPage() {
         questions,
       });
       setIdx(0);
-      setViolations(0);
       setPaused(false);
       setLocked(false);
       setSubmitted(false);
       setScore(null);
+      setQueueTest(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to start");
     } finally {
@@ -320,22 +514,68 @@ function TestPage() {
     }
   };
 
-  const selectAnswer = async (aqId: string, optIdx: number) => {
-    if (!attempt || paused || locked || submitted) return;
-    setAttempt((a) =>
-      a
-        ? {
-            ...a,
-            questions: a.questions.map((q) =>
-              q.id === aqId ? { ...q, selected_index: optIdx } : q
-            ),
-          }
-        : a
-    );
-    await supabase
-      .from("attempt_questions")
-      .update({ selected_index: optIdx })
-      .eq("id", aqId);
+  // ----- Join queue (from list) -----
+  const joinQueue = async (test: PublishedTest) => {
+    const { error } = await supabase.rpc("join_test_queue", { _test_id: test.id });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    setQueueTest(test);
+  };
+
+  // ----- Submit answer for current question -----
+  const submitAnswer = async () => {
+    const a = attemptRef.current;
+    if (!a) return;
+    const q = a.questions[idx];
+    if (!q) return;
+    const transcript = (finalRef.current || liveTranscript).trim();
+    if (transcript.length === 0) {
+      toast.error("Please speak your answer first.");
+      return;
+    }
+    stopListening();
+    setEvaluating(true);
+    try {
+      const res = await evaluateAttemptQuestionFn({
+        data: { attemptQuestionId: q.id, transcript },
+      });
+      if (!res.ok) {
+        toast.error(res.error);
+        setEvaluating(false);
+        return;
+      }
+      setAttempt((cur) =>
+        cur
+          ? {
+              ...cur,
+              questions: cur.questions.map((qq, i) =>
+                i === idx
+                  ? {
+                      ...qq,
+                      transcript,
+                      ai_score: res.score,
+                      ai_feedback: res.feedback,
+                    }
+                  : qq
+              ),
+            }
+          : cur
+      );
+      // Move on
+      if (idx + 1 >= a.questions.length) {
+        await submitAttempt(false);
+      } else {
+        setIdx((i) => i + 1);
+        setLiveTranscript("");
+        finalRef.current = "";
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Evaluation failed");
+    } finally {
+      setEvaluating(false);
+    }
   };
 
   const submitAttempt = async (auto = false) => {
@@ -343,6 +583,7 @@ function TestPage() {
     if (!a || submittedRef.current) return;
     submittedRef.current = true;
     setSubmitted(true);
+    stopListening();
     const { data, error } = await supabase.rpc("submit_attempt", {
       _attempt_id: a.id,
     });
@@ -370,24 +611,69 @@ function TestPage() {
 
   // -------- VIEWS --------
 
-  // List view
+  // Lobby
+  if (queueTest && !attempt) {
+    return (
+      <div className="max-w-2xl mx-auto py-12 text-center">
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-3xl bg-background border border-border p-10 shadow-elevated"
+        >
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent text-accent-foreground text-xs font-medium mb-6">
+            <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
+            Waiting room
+          </div>
+          <h2 className="font-display text-3xl font-semibold tracking-tight">
+            {queueTest.title}
+          </h2>
+          <p className="mt-2 text-muted-foreground">{queueTest.classroom_name}</p>
+
+          <div className="mt-10">
+            <div className="font-display text-7xl font-semibold tracking-tight text-gradient">
+              {aheadOfMe === 0 && myPos !== null ? "You're up" : `#${(myPos ?? 0)}`}
+            </div>
+            <p className="mt-3 text-sm text-muted-foreground">
+              {activeStudentName
+                ? `${activeStudentName} is taking the viva now.`
+                : aheadOfMe === 0
+                  ? "Starting your viva…"
+                  : `${aheadOfMe} student${aheadOfMe === 1 ? "" : "s"} ahead of you.`}
+            </p>
+          </div>
+
+          <div className="mt-10 grid grid-cols-3 gap-3 text-xs text-muted-foreground">
+            <Tip icon="🎤" label="Mic ready" />
+            <Tip icon="📷" label="Camera ready" />
+            <Tip icon="⛶" label="Fullscreen on start" />
+          </div>
+
+          <button
+            onClick={() => setQueueTest(null)}
+            disabled={starting}
+            className="mt-8 text-xs text-muted-foreground hover:text-foreground"
+          >
+            Leave waiting room
+          </button>
+        </motion.div>
+      </div>
+    );
+  }
+
+  // Test list
   if (!attempt) {
     return (
       <div className="space-y-8 max-w-3xl mx-auto">
         <header>
-          <p className="text-sm text-muted-foreground">Available tests</p>
+          <p className="text-sm text-muted-foreground">Available vivas</p>
           <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight">
             My tests
           </h1>
         </header>
         {loading ? (
-          <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
-            Loading…
-          </div>
+          <Empty text="Loading…" />
         ) : tests.length === 0 ? (
-          <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
-            No published tests yet. Your faculty will publish tests here.
-          </div>
+          <Empty text="No published tests yet. Your faculty will publish here." />
         ) : (
           <div className="space-y-3">
             {tests.map((t) => (
@@ -408,17 +694,16 @@ function TestPage() {
                     </p>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                    <span>📝 {t.questions_per_student} questions</span>
+                    <span>🎤 {t.questions_per_student} viva questions</span>
                     <span>⏱ {t.duration_minutes} min</span>
-                    <span>🎲 Randomized from pool of {t.pool_size}</span>
+                    <span>🎲 Pool of {t.pool_size}</span>
                   </div>
                 </div>
                 <button
-                  onClick={() => startAttempt(t)}
-                  disabled={starting}
-                  className="text-sm font-medium px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                  onClick={() => joinQueue(t)}
+                  className="text-sm font-medium px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
                 >
-                  {starting ? "Starting…" : "Start →"}
+                  Join queue →
                 </button>
               </motion.div>
             ))}
@@ -428,43 +713,55 @@ function TestPage() {
     );
   }
 
-  // Submitted
+  // Submitted summary
   if (submitted) {
     return (
-      <div className="max-w-xl mx-auto py-8 text-center">
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: "spring", bounce: 0.3 }}
-          className="mx-auto h-20 w-20 rounded-full bg-success/15 text-success flex items-center justify-center mb-6"
-        >
-          <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-            <path
-              d="M5 12l5 5L20 7"
-              stroke="currentColor"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </motion.div>
-        <h2 className="font-display text-3xl font-semibold tracking-tight">
-          Test submitted
-        </h2>
-        <p className="mt-2 text-muted-foreground">
-          Your score has been sent to the faculty.
-        </p>
-        <div className="mt-8 rounded-3xl bg-background border border-border p-8">
-          <div className="font-display text-6xl font-semibold tracking-tight text-gradient">
-            {score !== null ? `${Math.round(score)}%` : "—"}
+      <div className="max-w-2xl mx-auto py-8">
+        <div className="text-center mb-8">
+          <motion.div
+            initial={{ scale: 0.9, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: "spring", bounce: 0.3 }}
+            className="mx-auto h-20 w-20 rounded-full bg-success/15 text-success flex items-center justify-center mb-6"
+          >
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
+              <path d="M5 12l5 5L20 7" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </motion.div>
+          <h2 className="font-display text-3xl font-semibold tracking-tight">Viva complete</h2>
+          <p className="mt-2 text-muted-foreground">Your responses have been evaluated and sent to faculty.</p>
+          <div className="mt-8 rounded-3xl bg-background border border-border p-8">
+            <div className="text-xs text-muted-foreground">AI score</div>
+            <div className="font-display text-6xl font-semibold tracking-tight text-gradient mt-1">
+              {score !== null ? `${Math.round(score)}%` : "—"}
+            </div>
           </div>
+        </div>
+        <div className="space-y-3">
+          {attempt.questions.map((q, i) => (
+            <div key={q.id} className="rounded-2xl bg-background border border-border p-5">
+              <div className="flex items-center justify-between gap-3 mb-2">
+                <div className="text-xs text-muted-foreground">Question {i + 1}</div>
+                <div className="text-xs font-semibold">
+                  {q.ai_score !== null ? `${Math.round(q.ai_score)}%` : "—"}
+                </div>
+              </div>
+              <p className="text-sm font-medium">{q.prompt}</p>
+              {q.transcript && (
+                <p className="mt-3 text-sm text-muted-foreground italic">"{q.transcript}"</p>
+              )}
+              {q.ai_feedback && (
+                <p className="mt-2 text-xs text-muted-foreground">{q.ai_feedback}</p>
+              )}
+            </div>
+          ))}
         </div>
         <button
           onClick={() => {
             setAttempt(null);
             void reloadTests();
           }}
-          className="mt-8 text-sm font-medium px-4 py-2.5 rounded-xl bg-background border border-border hover:border-foreground/30"
+          className="mt-8 mx-auto block text-sm font-medium px-4 py-2.5 rounded-xl bg-background border border-border hover:border-foreground/30"
         >
           Back to tests
         </button>
@@ -472,27 +769,16 @@ function TestPage() {
     );
   }
 
-  // Locked
   if (locked) {
     return (
       <div className="max-w-xl mx-auto py-8 text-center">
         <div className="mx-auto h-20 w-20 rounded-full bg-destructive/15 text-destructive flex items-center justify-center mb-6">
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-            <path
-              d="M5 11V7a7 7 0 0114 0v4M5 11h14v10H5z"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+            <path d="M5 11V7a7 7 0 0114 0v4M5 11h14v10H5z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </div>
-        <h2 className="font-display text-3xl font-semibold tracking-tight">
-          Attempt locked
-        </h2>
-        <p className="mt-2 text-muted-foreground">
-          Your faculty denied the resume request. Please contact them.
-        </p>
+        <h2 className="font-display text-3xl font-semibold tracking-tight">Attempt locked</h2>
+        <p className="mt-2 text-muted-foreground">Your faculty denied the resume request. Please contact them.</p>
         <button
           onClick={() => setAttempt(null)}
           className="mt-8 text-sm font-medium px-4 py-2.5 rounded-xl bg-background border border-border"
@@ -503,167 +789,181 @@ function TestPage() {
     );
   }
 
-  // Active
-  const q = attempt.questions[idx];
-  if (!q) {
-    return (
-      <div className="max-w-2xl mx-auto py-8 text-center text-sm text-muted-foreground">
-        No questions in this attempt.
-      </div>
-    );
-  }
+  // Active viva
+  const currentQ = attempt.questions[idx];
+  const progress = ((idx + (currentQ?.ai_score !== null ? 1 : 0)) / attempt.questions.length) * 100;
 
   return (
-    <div className="max-w-3xl mx-auto py-4 relative">
-      <div className="flex items-center justify-between mb-6">
-        <div className="text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{attempt.title}</span>{" "}
-          · Question {idx + 1} of {attempt.questions.length}
+    <div className="fixed inset-0 bg-hero z-40 overflow-y-auto">
+      <div className="absolute inset-0 grid-pattern pointer-events-none" />
+
+      {/* Top bar */}
+      <div className="relative px-6 py-4 flex items-center justify-between border-b border-border bg-background/80 backdrop-blur-md sticky top-0 z-10">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="font-display font-semibold truncate">{attempt.title}</div>
+          <span className="text-xs text-muted-foreground">
+            Q {idx + 1} / {attempt.questions.length}
+          </span>
         </div>
-        <div className="flex items-center gap-3">
-          {violations > 0 && (
-            <span className="text-xs px-2 py-1 rounded-md bg-destructive/15 text-destructive font-medium">
-              {violations} violation{violations > 1 ? "s" : ""}
-            </span>
-          )}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground font-mono text-sm font-semibold">
-            <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
-            {fmt(secondsLeft)}
-          </div>
+        <div className="flex items-center gap-4">
+          <div className="text-sm font-mono tabular-nums">{fmt(secondsLeft)}</div>
+          <span className="h-2 w-2 rounded-full bg-destructive animate-pulse" />
+          <span className="text-xs text-muted-foreground">REC</span>
         </div>
       </div>
-
-      <div className="h-1 rounded-full bg-secondary mb-8 overflow-hidden">
+      {/* Progress */}
+      <div className="relative h-1 bg-secondary">
         <motion.div
-          animate={{
-            width: `${((idx + 1) / attempt.questions.length) * 100}%`,
-          }}
+          className="h-full bg-foreground"
+          animate={{ width: `${progress}%` }}
           transition={{ duration: 0.4 }}
-          className="h-full bg-foreground rounded-full"
         />
       </div>
 
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={q.id}
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -20 }}
-          transition={{ duration: 0.25 }}
-          className="rounded-3xl bg-background border border-border p-8 shadow-soft"
-        >
-          {q.topic && (
-            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-accent text-accent-foreground inline-block mb-3">
-              {q.topic}
-            </span>
-          )}
-          <h2 className="font-display text-2xl font-semibold tracking-tight leading-snug">
-            {q.prompt}
-          </h2>
-
-          {q.type === "mcq" && q.shuffled_options ? (
-            <div className="mt-6 space-y-2">
-              {q.shuffled_options.map((o, i) => {
-                const selected = q.selected_index === i;
-                return (
-                  <button
-                    key={i}
-                    onClick={() => selectAnswer(q.id, i)}
-                    disabled={paused}
-                    className={`w-full text-left px-4 py-4 rounded-2xl border flex items-center gap-3 transition-all disabled:opacity-60 ${
-                      selected
-                        ? "border-foreground bg-accent/40 shadow-soft"
-                        : "border-border hover:border-foreground/30 hover:bg-secondary/40"
-                    }`}
-                  >
-                    <span
-                      className={`h-7 w-7 rounded-lg flex items-center justify-center text-xs font-mono font-semibold ${
-                        selected
-                          ? "bg-foreground text-primary-foreground"
-                          : "bg-secondary text-foreground"
-                      }`}
-                    >
-                      {String.fromCharCode(65 + i)}
-                    </span>
-                    <span className="text-sm font-medium">{o}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="mt-6 text-xs text-muted-foreground">
-              Descriptive question — answer recorded for faculty review.
-            </div>
-          )}
-
-          <div className="mt-8 flex items-center justify-between">
-            <button
-              onClick={() => setIdx((i) => Math.max(0, i - 1))}
-              disabled={idx === 0}
-              className="text-sm font-medium px-4 py-2.5 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary disabled:opacity-40"
-            >
-              ← Previous
-            </button>
-            {idx === attempt.questions.length - 1 ? (
-              <button
-                onClick={() => submitAttempt(false)}
-                className="inline-flex items-center gap-2 text-sm font-medium px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
-              >
-                Submit test
-              </button>
-            ) : (
-              <button
-                onClick={() => setIdx((i) => i + 1)}
-                className="inline-flex items-center gap-2 text-sm font-medium px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
-              >
-                Next →
-              </button>
-            )}
-          </div>
-        </motion.div>
-      </AnimatePresence>
-
+      {/* Paused overlay */}
       <AnimatePresence>
         {paused && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-foreground/70 backdrop-blur-md flex items-center justify-center p-6"
+            className="absolute inset-0 z-30 bg-background/95 backdrop-blur-sm flex items-center justify-center p-6"
           >
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              className="max-w-md w-full rounded-3xl bg-background p-8 text-center shadow-elevated"
-            >
-              <div className="mx-auto h-14 w-14 rounded-full bg-destructive/15 text-destructive flex items-center justify-center mb-5">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M12 9v4m0 4h.01M10.3 3.86l-7.4 12.8A2 2 0 004.6 20h14.8a2 2 0 001.7-3.34L13.7 3.86a2 2 0 00-3.4 0z"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+            <div className="max-w-md text-center">
+              <div className="mx-auto h-16 w-16 rounded-full bg-warning/20 text-warning-foreground flex items-center justify-center mb-4">
+                ⏸
               </div>
-              <h3 className="font-display text-xl font-semibold tracking-tight">
-                Test paused
-              </h3>
+              <h3 className="font-display text-2xl font-semibold">Viva paused</h3>
               <p className="mt-2 text-sm text-muted-foreground">
-                A violation was detected. The timer continues. Your faculty has
-                been notified — please wait for resume approval.
+                A violation was detected. Awaiting faculty approval to resume.
               </p>
-              {resumePending && (
-                <div className="mt-4 inline-flex items-center gap-2 text-xs text-muted-foreground">
-                  <span className="h-1.5 w-1.5 rounded-full bg-warning animate-pulse" />
-                  Awaiting faculty review…
-                </div>
-              )}
-            </motion.div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Question */}
+      <div className="relative max-w-3xl mx-auto px-6 py-12">
+        {currentQ ? (
+          <motion.div
+            key={currentQ.id}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="rounded-3xl bg-background border border-border p-8 shadow-elevated"
+          >
+            {currentQ.topic && (
+              <div className="text-xs font-medium text-primary mb-2">{currentQ.topic}</div>
+            )}
+            <h2 className="font-display text-2xl md:text-3xl font-semibold tracking-tight leading-snug">
+              {currentQ.prompt}
+            </h2>
+
+            {/* Transcript box */}
+            <div className="mt-8 rounded-2xl bg-surface border border-border p-5 min-h-[160px]">
+              <div className="flex items-center justify-between mb-3">
+                <div className="text-xs font-medium text-muted-foreground">
+                  Live transcript
+                </div>
+                {listening && <Waveform />}
+              </div>
+              <p className="text-sm leading-relaxed whitespace-pre-wrap min-h-[80px]">
+                {liveTranscript || (
+                  <span className="text-muted-foreground">
+                    {listening ? "Listening… speak your answer." : "Tap the mic to start speaking."}
+                  </span>
+                )}
+              </p>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+              <button
+                onClick={listening ? stopListening : startListening}
+                className={`inline-flex items-center gap-2 text-sm font-medium px-5 py-3 rounded-xl transition-colors ${
+                  listening
+                    ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
+                    : "bg-foreground text-primary-foreground hover:opacity-90"
+                }`}
+              >
+                {listening ? <>■ Stop</> : <>🎤 Start speaking</>}
+              </button>
+              <button
+                onClick={submitAnswer}
+                disabled={evaluating || liveTranscript.trim().length === 0}
+                className="inline-flex items-center gap-2 text-sm font-medium px-5 py-3 rounded-xl bg-background border border-border hover:border-foreground/30 disabled:opacity-50"
+              >
+                {evaluating ? (
+                  <>
+                    <span className="inline-block h-4 w-4 rounded-full border-2 border-foreground/30 border-t-foreground animate-spin" />
+                    Evaluating…
+                  </>
+                ) : idx + 1 >= attempt.questions.length ? (
+                  <>Submit viva →</>
+                ) : (
+                  <>Submit & next →</>
+                )}
+              </button>
+            </div>
+          </motion.div>
+        ) : null}
+
+        <p className="mt-6 text-center text-xs text-muted-foreground">
+          Stay in fullscreen. Switching tabs or windows pauses your viva.
+        </p>
+      </div>
+
+      {/* Webcam corner */}
+      <div className="fixed bottom-6 right-6 z-20 rounded-2xl overflow-hidden border border-border shadow-elevated bg-background">
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          className="w-40 h-30 object-cover bg-black"
+        />
+        <canvas ref={canvasRef} className="hidden" />
+        <div className="px-3 py-1.5 text-[10px] text-muted-foreground flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
+          Proctored
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- helpers ----
+
+function Empty({ text }: { text: string }) {
+  return (
+    <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
+      {text}
+    </div>
+  );
+}
+
+function Tip({ icon, label }: { icon: string; label: string }) {
+  return (
+    <div className="rounded-xl bg-surface border border-border p-3">
+      <div className="text-lg">{icon}</div>
+      <div className="mt-1 text-xs">{label}</div>
+    </div>
+  );
+}
+
+function Waveform() {
+  return (
+    <div className="flex items-end gap-0.5 h-4">
+      {[0, 1, 2, 3, 4].map((i) => (
+        <motion.span
+          key={i}
+          className="w-0.5 bg-destructive rounded-full"
+          animate={{ height: ["20%", "100%", "40%", "80%", "30%"] }}
+          transition={{
+            duration: 0.9,
+            repeat: Infinity,
+            delay: i * 0.08,
+            ease: "easeInOut",
+          }}
+        />
+      ))}
     </div>
   );
 }

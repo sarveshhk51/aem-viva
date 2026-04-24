@@ -2,12 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { parseDocument } from "./parsing.server";
-import { generateQuestionsFromText } from "./ai.server";
+import {
+  generateQuestionsFromText,
+  evaluateAnswer,
+  analyzeSnapshot,
+} from "./ai.server";
 
-/**
- * Parse an already-uploaded source document and store its text on the row.
- * Caller passes documentId (the source_documents row id).
- */
+/** Parse an uploaded source document and store extracted text. */
 export const parseDocumentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { documentId: string }) => {
@@ -16,8 +17,6 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
   })
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-
-    // Verify ownership through RLS-scoped query.
     const { data: doc, error } = await supabase
       .from("source_documents")
       .select("id,classroom_id,storage_path,mime_type,file_name,status")
@@ -38,19 +37,11 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
       if (dlErr || !file) throw new Error(dlErr?.message ?? "Download failed");
 
       const buf = await file.arrayBuffer();
-      const parsed = await parseDocument(
-        buf,
-        doc.mime_type ?? "",
-        doc.file_name
-      );
+      const parsed = await parseDocument(buf, doc.mime_type ?? "", doc.file_name);
 
       await supabaseAdmin
         .from("source_documents")
-        .update({
-          status: "parsed",
-          parsed_text: parsed.text,
-          error_message: null,
-        })
+        .update({ status: "parsed", parsed_text: parsed.text, error_message: null })
         .eq("id", doc.id);
 
       return {
@@ -66,20 +57,11 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
         .from("source_documents")
         .update({ status: "failed", error_message: msg })
         .eq("id", doc.id);
-      // Surface a recoverable error shape.
-      return {
-        ok: false as const,
-        documentId: doc.id,
-        error: msg,
-        userId, // (used to keep userId reachable for the type checker)
-      };
+      return { ok: false as const, documentId: doc.id, error: msg, userId };
     }
   });
 
-/**
- * Generate ~50 questions for a classroom from a document's parsed text
- * (or from a raw text override the faculty edited).
- */
+/** Generate descriptive viva questions for a classroom. */
 export const generateQuestionsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
@@ -103,8 +85,6 @@ export const generateQuestionsFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-
-    // Verify classroom + document ownership via the user's RLS-scoped client.
     const { data: cls, error: clsErr } = await supabase
       .from("classrooms")
       .select("id")
@@ -127,9 +107,7 @@ export const generateQuestionsFn = createServerFn({ method: "POST" })
       : doc.parsed_text ?? ""
     ).trim();
     if (text.length < 200) {
-      throw new Error(
-        "Not enough source text to generate questions. Please upload a richer document."
-      );
+      throw new Error("Need at least 200 characters of source text.");
     }
 
     let questions;
@@ -144,53 +122,128 @@ export const generateQuestionsFn = createServerFn({ method: "POST" })
       return { ok: false as const, error: msg };
     }
     if (questions.length === 0) {
-      return {
-        ok: false as const,
-        error: "AI returned 0 questions. Try a longer document.",
-      };
+      return { ok: false as const, error: "AI returned 0 questions." };
     }
 
-    // Insert with admin client (we already verified ownership above).
-    const rows = questions.map((q) => {
-      if (q.type === "mcq") {
-        const opts = (q.options ?? []).map((o) => o.text);
-        const correctIndex = (q.options ?? []).findIndex((o) => o.is_correct);
-        return {
-          classroom_id: data.classroomId,
-          source_document_id: data.documentId,
-          created_by: userId,
-          type: "mcq" as const,
-          difficulty: q.difficulty,
-          topic: q.topic,
-          prompt: q.prompt,
-          options: opts,
-          correct_option_index: correctIndex >= 0 ? correctIndex : 0,
-          model_answer: q.model_answer ?? null,
-        };
-      }
-      return {
-        classroom_id: data.classroomId,
-        source_document_id: data.documentId,
-        created_by: userId,
-        type: "descriptive" as const,
-        difficulty: q.difficulty,
-        topic: q.topic,
-        prompt: q.prompt,
-        options: null,
-        correct_option_index: null,
-        model_answer: q.model_answer ?? null,
-      };
-    });
+    const rows = questions.map((q) => ({
+      classroom_id: data.classroomId,
+      source_document_id: data.documentId,
+      created_by: userId,
+      type: "descriptive" as const,
+      difficulty: q.difficulty,
+      topic: q.topic,
+      prompt: q.prompt,
+      options: null,
+      correct_option_index: null,
+      model_answer: q.model_answer,
+    }));
 
     const { data: inserted, error: insErr } = await supabaseAdmin
       .from("questions")
       .insert(rows)
       .select("id");
-    if (insErr) {
-      return { ok: false as const, error: insErr.message };
-    }
+    if (insErr) return { ok: false as const, error: insErr.message };
+    return { ok: true as const, insertedCount: inserted?.length ?? 0 };
+  });
+
+/** Evaluate a student's spoken answer for ONE attempt_question. */
+export const evaluateAttemptQuestionFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { attemptQuestionId: string; transcript: string }) => {
+    if (!d?.attemptQuestionId) throw new Error("attemptQuestionId is required");
     return {
-      ok: true as const,
-      insertedCount: inserted?.length ?? 0,
+      attemptQuestionId: d.attemptQuestionId,
+      transcript: (d.transcript ?? "").slice(0, 5000),
     };
+  })
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    // Verify the attempt_question belongs to this student via RLS-scoped read.
+    const { data: aq, error } = await supabase
+      .from("attempt_questions")
+      .select("id,attempt_id,question_id")
+      .eq("id", data.attemptQuestionId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!aq) throw new Error("Answer slot not found");
+
+    const { data: q } = await supabaseAdmin
+      .from("questions")
+      .select("prompt,model_answer")
+      .eq("id", aq.question_id)
+      .single();
+    if (!q) throw new Error("Question missing");
+
+    let result;
+    try {
+      result = await evaluateAnswer({
+        question: q.prompt,
+        modelAnswer: q.model_answer ?? "",
+        transcript: data.transcript,
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Evaluation failed";
+      return { ok: false as const, error: msg };
+    }
+
+    await supabaseAdmin
+      .from("attempt_questions")
+      .update({
+        transcript: data.transcript,
+        ai_score: result.score,
+        ai_feedback: result.feedback,
+        answered_at: new Date().toISOString(),
+      })
+      .eq("id", aq.id);
+
+    return { ok: true as const, score: result.score, feedback: result.feedback };
+  });
+
+/** Analyze a webcam snapshot and log the verdict. */
+export const analyzeSnapshotFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { attemptId: string; imageDataUrl: string; storagePath: string }) => {
+    if (!d?.attemptId) throw new Error("attemptId required");
+    if (!d?.imageDataUrl?.startsWith("data:image/"))
+      throw new Error("Invalid image data");
+    if (!d?.storagePath) throw new Error("storagePath required");
+    return d;
+  })
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    // Verify attempt belongs to caller
+    const { data: att } = await supabase
+      .from("attempts")
+      .select("id,student_id,test_id")
+      .eq("id", data.attemptId)
+      .maybeSingle();
+    if (!att) throw new Error("Attempt not found");
+
+    let analysis;
+    try {
+      analysis = await analyzeSnapshot({ imageDataUrl: data.imageDataUrl });
+    } catch (e) {
+      analysis = {
+        verdict: "other" as const,
+        notes: e instanceof Error ? e.message : "Vision failed",
+      };
+    }
+
+    await supabaseAdmin.from("attempt_snapshots").insert({
+      attempt_id: data.attemptId,
+      storage_path: data.storagePath,
+      ai_verdict: analysis.verdict,
+      ai_notes: analysis.notes,
+    });
+
+    // If suspicious, log a violation
+    if (analysis.verdict !== "ok") {
+      await supabaseAdmin.from("violations").insert({
+        attempt_id: data.attemptId,
+        type: "other",
+        details: { source: "vision", verdict: analysis.verdict, notes: analysis.notes },
+      });
+    }
+
+    return { ok: true as const, verdict: analysis.verdict, notes: analysis.notes };
   });
