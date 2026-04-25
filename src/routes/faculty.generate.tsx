@@ -45,9 +45,12 @@ interface QuestionRow {
   options: string[] | null;
   correct_option_index: number | null;
   model_answer: string | null;
+  max_marks: number;
 }
 
-const ACCEPT = ".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation";
+const ACCEPT =
+  ".pdf,.pptx,.docx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const MAX_SIZE_MB = 25;
 
 function GeneratePage() {
   const { user } = useAuth();
