@@ -578,12 +578,20 @@ export type Database = {
         }
         Returns: boolean
       }
+      is_attempt_faculty: {
+        Args: { _attempt_id: string; _user_id: string }
+        Returns: boolean
+      }
       is_classroom_faculty: {
         Args: { _classroom_id: string; _user_id: string }
         Returns: boolean
       }
       is_student_enrolled: {
         Args: { _classroom_id: string; _user_id: string }
+        Returns: boolean
+      }
+      is_test_faculty: {
+        Args: { _test_id: string; _user_id: string }
         Returns: boolean
       }
       join_classroom_by_code: { Args: { _code: string }; Returns: string }
