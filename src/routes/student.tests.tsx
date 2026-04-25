@@ -112,6 +112,12 @@ function TestPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const proctorRef = useRef<Proctor | null>(null);
+
+  // Proctor visible state
+  const [phoneStrikes, setPhoneStrikes] = useState(0);
+  const [multiStrikes, setMultiStrikes] = useState(0);
+  const [proctorAlert, setProctorAlert] = useState<string | null>(null);
 
   const attemptRef = useRef<ActiveAttempt | null>(null);
   const submittedRef = useRef(false);
