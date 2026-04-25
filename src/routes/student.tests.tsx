@@ -954,22 +954,48 @@ function TestPage() {
       </div>
 
       {/* Webcam corner */}
-      <div className="fixed bottom-6 right-6 z-20 rounded-2xl overflow-hidden border border-border shadow-elevated bg-background">
-        <video
-          ref={videoRef}
-          muted
-          playsInline
-          className="w-40 h-30 object-cover bg-black"
-        />
+      <div className="fixed bottom-6 right-6 z-20 rounded-2xl overflow-hidden border border-border shadow-elevated bg-background w-44">
+        <div className="relative">
+          <video
+            ref={videoRef}
+            muted
+            playsInline
+            className="w-44 h-32 object-cover bg-black"
+          />
+          <AnimatePresence>
+            {proctorAlert && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="absolute inset-x-0 top-0 px-2 py-1 text-[10px] font-medium text-center bg-destructive text-destructive-foreground"
+              >
+                {proctorAlert}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
         <canvas ref={canvasRef} className="hidden" />
-        <div className="px-3 py-1.5 text-[10px] text-muted-foreground flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
-          Proctored
+        <div className="px-3 py-1.5 text-[10px] text-muted-foreground flex items-center justify-between gap-1.5">
+          <span className="flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
+            AI proctor
+          </span>
+          <span className="tabular-nums">
+            <span className={phoneStrikes > 0 ? "text-destructive font-medium" : ""}>
+              📱{phoneStrikes}
+            </span>
+            <span className="mx-1">·</span>
+            <span className={multiStrikes > 0 ? "text-destructive font-medium" : ""}>
+              👥{multiStrikes}
+            </span>
+          </span>
         </div>
       </div>
     </div>
   );
 }
+
 
 // ---- helpers ----
 
