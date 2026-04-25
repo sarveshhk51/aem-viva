@@ -52,6 +52,7 @@ function ResultsPage() {
   const [openStudent, setOpenStudent] = useState<string | null>(null);
   const [answers, setAnswers] = useState<AnswerRow[]>([]);
   const [loadingAnswers, setLoadingAnswers] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!user) return;
