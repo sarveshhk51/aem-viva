@@ -62,6 +62,7 @@ export function DashboardShell({ role, items }: DashboardShellProps) {
               <Link
                 key={item.to}
                 to={item.to}
+                preload="intent"
                 className={`relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                   active
                     ? "text-foreground"

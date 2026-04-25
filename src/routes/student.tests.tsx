@@ -8,6 +8,12 @@ import {
   evaluateAttemptQuestionFn,
   analyzeSnapshotFn,
 } from "@/server/documents.functions";
+import {
+  Proctor,
+  PHONE_STRIKE_LIMIT,
+  MULTI_PERSON_STRIKE_LIMIT,
+  type ProctorEvent,
+} from "@/lib/proctor";
 
 export const Route = createFileRoute("/student/tests")({
   component: TestPage,
@@ -106,6 +112,12 @@ function TestPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const proctorRef = useRef<Proctor | null>(null);
+
+  // Proctor visible state
+  const [phoneStrikes, setPhoneStrikes] = useState(0);
+  const [multiStrikes, setMultiStrikes] = useState(0);
+  const [proctorAlert, setProctorAlert] = useState<string | null>(null);
 
   const attemptRef = useRef<ActiveAttempt | null>(null);
   const submittedRef = useRef(false);
@@ -323,7 +335,7 @@ function TestPage() {
     };
   }, [attempt]);
 
-  // ----- Webcam start + snapshot loop -----
+  // ----- Webcam start + proctor + periodic snapshot -----
   useEffect(() => {
     if (!attempt || submitted || locked) return;
     let cancelled = false;
@@ -344,10 +356,38 @@ function TestPage() {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => undefined);
         }
-        // Capture every 12s
-        snapTimer = setInterval(() => void captureAndUpload(), 12000);
-        // First snapshot after 4s (let camera warm up)
-        setTimeout(() => void captureAndUpload(), 4000);
+
+        // Start in-browser proctor (phone + multi-person). Loads model lazily.
+        if (videoRef.current) {
+          const proctor = new Proctor({
+            attemptId: attempt.id,
+            video: videoRef.current,
+            onEvent: (e: ProctorEvent) => {
+              if (e.kind === "phone") setPhoneStrikes(e.count);
+              else setMultiStrikes(e.count);
+              if (!e.autoSubmit) {
+                setProctorAlert(
+                  e.kind === "phone"
+                    ? `Phone detected (${e.count}/${PHONE_STRIKE_LIMIT + 1})`
+                    : `Multiple people detected (${e.count}/${MULTI_PERSON_STRIKE_LIMIT + 1})`,
+                );
+                setTimeout(() => setProctorAlert(null), 3500);
+              }
+            },
+            onAutoSubmit: (reason) => {
+              toast.error(`Auto-submitted: ${reason}`);
+              submittedRef.current = true;
+              setSubmitted(true);
+              setScore(0);
+            },
+          });
+          proctorRef.current = proctor;
+          void proctor.start();
+        }
+
+        // Server-side snapshot backup every 30s (lower frequency since proctor handles realtime)
+        snapTimer = setInterval(() => void captureAndUpload(), 30000);
+        setTimeout(() => void captureAndUpload(), 6000);
       } catch {
         toast.error("Camera access denied — required for proctoring.");
       }
@@ -356,6 +396,8 @@ function TestPage() {
     return () => {
       cancelled = true;
       if (snapTimer) clearInterval(snapTimer);
+      proctorRef.current?.stop();
+      proctorRef.current = null;
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     };
@@ -912,22 +954,48 @@ function TestPage() {
       </div>
 
       {/* Webcam corner */}
-      <div className="fixed bottom-6 right-6 z-20 rounded-2xl overflow-hidden border border-border shadow-elevated bg-background">
-        <video
-          ref={videoRef}
-          muted
-          playsInline
-          className="w-40 h-30 object-cover bg-black"
-        />
+      <div className="fixed bottom-6 right-6 z-20 rounded-2xl overflow-hidden border border-border shadow-elevated bg-background w-44">
+        <div className="relative">
+          <video
+            ref={videoRef}
+            muted
+            playsInline
+            className="w-44 h-32 object-cover bg-black"
+          />
+          <AnimatePresence>
+            {proctorAlert && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="absolute inset-x-0 top-0 px-2 py-1 text-[10px] font-medium text-center bg-destructive text-destructive-foreground"
+              >
+                {proctorAlert}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
         <canvas ref={canvasRef} className="hidden" />
-        <div className="px-3 py-1.5 text-[10px] text-muted-foreground flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
-          Proctored
+        <div className="px-3 py-1.5 text-[10px] text-muted-foreground flex items-center justify-between gap-1.5">
+          <span className="flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
+            AI proctor
+          </span>
+          <span className="tabular-nums">
+            <span className={phoneStrikes > 0 ? "text-destructive font-medium" : ""}>
+              📱{phoneStrikes}
+            </span>
+            <span className="mx-1">·</span>
+            <span className={multiStrikes > 0 ? "text-destructive font-medium" : ""}>
+              👥{multiStrikes}
+            </span>
+          </span>
         </div>
       </div>
     </div>
   );
 }
+
 
 // ---- helpers ----
 

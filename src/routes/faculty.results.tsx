@@ -52,6 +52,7 @@ function ResultsPage() {
   const [openStudent, setOpenStudent] = useState<string | null>(null);
   const [answers, setAnswers] = useState<AnswerRow[]>([]);
   const [loadingAnswers, setLoadingAnswers] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -189,6 +190,89 @@ function ResultsPage() {
     else toast.success("Saved.");
   };
 
+  const exportToExcel = async () => {
+    if (!activeTest || attempts.length === 0) return;
+    setExporting(true);
+    try {
+      // Lazy-load xlsx to keep main bundle small
+      const XLSX = await import("xlsx");
+
+      // Pull every answer for every attempt in this test (single round trip).
+      const attemptIds = attempts.map((a) => a.id);
+      const { data: aqs } = await supabase
+        .from("attempt_questions")
+        .select(
+          "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark",
+        )
+        .in("attempt_id", attemptIds)
+        .order("order_index", { ascending: true });
+      const qIds = Array.from(new Set((aqs ?? []).map((a) => a.question_id)));
+      const { data: qs } = qIds.length
+        ? await supabase
+            .from("questions")
+            .select("id,prompt,topic,model_answer,max_marks")
+            .in("id", qIds)
+        : { data: [] as Array<{ id: string; prompt: string; topic: string | null; model_answer: string | null; max_marks: number }> };
+      const qMap = new Map(qs?.map((q) => [q.id, q]) ?? []);
+      const attMap = new Map(attempts.map((a) => [a.id, a]));
+
+      // Sheet 1: summary
+      const summary = attempts.map((a, i) => ({
+        Rank: i + 1,
+        Student: a.student_name,
+        Status: a.status,
+        "Score %": a.score_pct === null ? "" : Math.round(Number(a.score_pct)),
+        "Questions Answered": a.total_questions,
+        "Submitted At": a.submitted_at ?? "",
+      }));
+
+      // Sheet 2: per-answer detail
+      const detail = (aqs ?? []).map((a) => {
+        const q = qMap.get(a.question_id);
+        const att = attMap.get(a.attempt_id);
+        const finalScore =
+          a.faculty_score !== null ? Number(a.faculty_score) : a.ai_score !== null ? Number(a.ai_score) : null;
+        const maxMarks = q?.max_marks ?? 10;
+        return {
+          Student: att?.student_name ?? "",
+          "Q#": a.order_index + 1,
+          Topic: q?.topic ?? "",
+          Question: q?.prompt ?? "",
+          "Student Answer": a.transcript ?? "",
+          "Model Answer": q?.model_answer ?? "",
+          "AI Score %": a.ai_score === null ? "" : Math.round(Number(a.ai_score)),
+          "Final Score %": finalScore === null ? "" : Math.round(finalScore),
+          "Marks Awarded":
+            finalScore === null ? "" : Math.round((finalScore / 100) * maxMarks * 10) / 10,
+          "Max Marks": maxMarks,
+          "AI Feedback": a.ai_feedback ?? "",
+          "Faculty Remark": a.faculty_remark ?? "",
+        };
+      });
+
+      const wb = XLSX.utils.book_new();
+      const wsSummary = XLSX.utils.json_to_sheet(summary);
+      const wsDetail = XLSX.utils.json_to_sheet(detail);
+      // Reasonable column widths
+      wsDetail["!cols"] = [
+        { wch: 22 }, { wch: 4 }, { wch: 18 }, { wch: 50 },
+        { wch: 50 }, { wch: 50 }, { wch: 10 }, { wch: 12 },
+        { wch: 14 }, { wch: 10 }, { wch: 40 }, { wch: 30 },
+      ];
+      XLSX.utils.book_append_sheet(wb, wsSummary, "Summary");
+      XLSX.utils.book_append_sheet(wb, wsDetail, "Detailed Answers");
+
+      const safeTitle = activeTest.title.replace(/[^a-z0-9-_ ]/gi, "").trim() || "results";
+      const stamp = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `${safeTitle} — ${stamp}.xlsx`);
+      toast.success("Excel exported.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const stats = useMemo(() => {
     const submitted = attempts.filter(
       (a) => a.status === "submitted" && a.score_pct !== null
@@ -214,20 +298,36 @@ function ResultsPage() {
           </h1>
         </div>
         {tests.length > 0 && (
-          <select
-            value={activeTest?.id ?? ""}
-            onChange={(e) => {
-              setOpenStudent(null);
-              setActiveTest(tests.find((t) => t.id === e.target.value) ?? null);
-            }}
-            className="px-4 py-2.5 rounded-xl bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-          >
-            {tests.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title} · {t.classroom_name}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2">
+            <select
+              value={activeTest?.id ?? ""}
+              onChange={(e) => {
+                setOpenStudent(null);
+                setActiveTest(tests.find((t) => t.id === e.target.value) ?? null);
+              }}
+              className="px-4 py-2.5 rounded-xl bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+            >
+              {tests.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title} · {t.classroom_name}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => void exportToExcel()}
+              disabled={exporting || attempts.length === 0}
+              className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-40 transition-opacity"
+            >
+              {exporting ? (
+                <>
+                  <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-primary-foreground/40 border-t-primary-foreground animate-spin" />
+                  Exporting…
+                </>
+              ) : (
+                <>↓ Export Excel</>
+              )}
+            </button>
+          </div>
         )}
       </header>
 
