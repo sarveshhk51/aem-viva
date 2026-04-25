@@ -308,6 +308,7 @@ function GeneratePage() {
         options: q.options,
         correct_option_index: q.correct_option_index,
         model_answer: q.model_answer,
+        max_marks: q.max_marks,
       })
       .eq("id", q.id);
     if (error) {
