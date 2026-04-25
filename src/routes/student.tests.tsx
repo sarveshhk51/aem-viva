@@ -335,7 +335,7 @@ function TestPage() {
     };
   }, [attempt]);
 
-  // ----- Webcam start + snapshot loop -----
+  // ----- Webcam start + proctor + periodic snapshot -----
   useEffect(() => {
     if (!attempt || submitted || locked) return;
     let cancelled = false;
@@ -356,10 +356,38 @@ function TestPage() {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => undefined);
         }
-        // Capture every 12s
-        snapTimer = setInterval(() => void captureAndUpload(), 12000);
-        // First snapshot after 4s (let camera warm up)
-        setTimeout(() => void captureAndUpload(), 4000);
+
+        // Start in-browser proctor (phone + multi-person). Loads model lazily.
+        if (videoRef.current) {
+          const proctor = new Proctor({
+            attemptId: attempt.id,
+            video: videoRef.current,
+            onEvent: (e: ProctorEvent) => {
+              if (e.kind === "phone") setPhoneStrikes(e.count);
+              else setMultiStrikes(e.count);
+              if (!e.autoSubmit) {
+                setProctorAlert(
+                  e.kind === "phone"
+                    ? `Phone detected (${e.count}/${PHONE_STRIKE_LIMIT + 1})`
+                    : `Multiple people detected (${e.count}/${MULTI_PERSON_STRIKE_LIMIT + 1})`,
+                );
+                setTimeout(() => setProctorAlert(null), 3500);
+              }
+            },
+            onAutoSubmit: (reason) => {
+              toast.error(`Auto-submitted: ${reason}`);
+              submittedRef.current = true;
+              setSubmitted(true);
+              setScore(0);
+            },
+          });
+          proctorRef.current = proctor;
+          void proctor.start();
+        }
+
+        // Server-side snapshot backup every 30s (lower frequency since proctor handles realtime)
+        snapTimer = setInterval(() => void captureAndUpload(), 30000);
+        setTimeout(() => void captureAndUpload(), 6000);
       } catch {
         toast.error("Camera access denied — required for proctoring.");
       }
@@ -368,6 +396,8 @@ function TestPage() {
     return () => {
       cancelled = true;
       if (snapTimer) clearInterval(snapTimer);
+      proctorRef.current?.stop();
+      proctorRef.current = null;
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     };
