@@ -268,17 +268,21 @@ function GeneratePage() {
         const { data } = await supabase
           .from("questions")
           .select(
-            "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer"
+            "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer,max_marks"
           )
           .eq("source_document_id", activeDoc.id)
           .order("created_at", { ascending: true });
         const rows = ((data ?? []) as unknown[]).map((r) => {
-          const row = r as Omit<QuestionRow, "options"> & { options: unknown };
+          const row = r as Omit<QuestionRow, "options" | "max_marks"> & {
+            options: unknown;
+            max_marks: number | string | null;
+          };
           return {
             ...row,
             options: Array.isArray(row.options)
               ? (row.options as string[])
               : null,
+            max_marks: row.max_marks == null ? 10 : Number(row.max_marks),
           } as QuestionRow;
         });
         setQuestions(rows);
