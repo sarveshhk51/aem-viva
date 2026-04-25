@@ -298,20 +298,36 @@ function ResultsPage() {
           </h1>
         </div>
         {tests.length > 0 && (
-          <select
-            value={activeTest?.id ?? ""}
-            onChange={(e) => {
-              setOpenStudent(null);
-              setActiveTest(tests.find((t) => t.id === e.target.value) ?? null);
-            }}
-            className="px-4 py-2.5 rounded-xl bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-          >
-            {tests.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title} · {t.classroom_name}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2">
+            <select
+              value={activeTest?.id ?? ""}
+              onChange={(e) => {
+                setOpenStudent(null);
+                setActiveTest(tests.find((t) => t.id === e.target.value) ?? null);
+              }}
+              className="px-4 py-2.5 rounded-xl bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+            >
+              {tests.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title} · {t.classroom_name}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => void exportToExcel()}
+              disabled={exporting || attempts.length === 0}
+              className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-40 transition-opacity"
+            >
+              {exporting ? (
+                <>
+                  <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-primary-foreground/40 border-t-primary-foreground animate-spin" />
+                  Exporting…
+                </>
+              ) : (
+                <>↓ Export Excel</>
+              )}
+            </button>
+          </div>
         )}
       </header>
 
