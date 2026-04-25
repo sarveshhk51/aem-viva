@@ -1,7 +1,8 @@
-// Server-only document parsing for PDF and PPTX.
+// Server-only document parsing for PDF / PPTX / DOCX.
 // Runs inside the Worker SSR runtime (no native deps, no pdfjs).
 
 import JSZip from "jszip";
+import mammoth from "mammoth";
 
 export interface ParsedDocument {
   text: string;
@@ -170,6 +171,21 @@ function decodeXmlEntities(s: string) {
     .replace(/&amp;/g, "&");
 }
 
+/** Parse a .docx buffer using mammoth (rawText). */
+export async function parseDocx(buffer: ArrayBuffer): Promise<ParsedDocument> {
+  const result = await mammoth.extractRawText({
+    arrayBuffer: buffer,
+  } as { arrayBuffer: ArrayBuffer });
+  const text = (result.value ?? "").replace(/\s+\n/g, "\n").trim();
+  // Approximate page count: ~3000 chars per page
+  const pageCount = Math.max(1, Math.ceil(text.length / 3000));
+  return {
+    text: text || "(No extractable text in this DOCX.)",
+    pageCount,
+    pages: [{ index: 1, text }],
+  };
+}
+
 export async function parseDocument(
   buffer: ArrayBuffer,
   mimeType: string,
@@ -181,10 +197,15 @@ export async function parseDocument(
     mimeType ===
       "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
     lower.endsWith(".pptx");
+  const isDocx =
+    mimeType ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    lower.endsWith(".docx");
 
   if (isPdf) return parsePdf(buffer);
   if (isPptx) return parsePptx(buffer);
+  if (isDocx) return parseDocx(buffer);
   throw new Error(
-    "Unsupported file type. Upload a PDF or PPTX file (legacy .ppt is not supported)."
+    "Unsupported file type. Upload PDF, PPTX, or DOCX (legacy .ppt and .doc are not supported)."
   );
 }

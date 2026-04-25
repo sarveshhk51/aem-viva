@@ -117,9 +117,13 @@ export type Database = {
       }
       attempts: {
         Row: {
+          auto_submit_reason: string | null
+          auto_submitted: boolean
           correct_count: number | null
           ends_at: string
           id: string
+          multi_person_strikes: number
+          phone_strikes: number
           score_pct: number | null
           started_at: string
           status: Database["public"]["Enums"]["attempt_status"]
@@ -129,9 +133,13 @@ export type Database = {
           total_questions: number
         }
         Insert: {
+          auto_submit_reason?: string | null
+          auto_submitted?: boolean
           correct_count?: number | null
           ends_at: string
           id?: string
+          multi_person_strikes?: number
+          phone_strikes?: number
           score_pct?: number | null
           started_at?: string
           status?: Database["public"]["Enums"]["attempt_status"]
@@ -141,9 +149,13 @@ export type Database = {
           total_questions: number
         }
         Update: {
+          auto_submit_reason?: string | null
+          auto_submitted?: boolean
           correct_count?: number | null
           ends_at?: string
           id?: string
+          multi_person_strikes?: number
+          phone_strikes?: number
           score_pct?: number | null
           started_at?: string
           status?: Database["public"]["Enums"]["attempt_status"]
@@ -277,6 +289,7 @@ export type Database = {
           created_by: string | null
           difficulty: Database["public"]["Enums"]["question_difficulty"]
           id: string
+          max_marks: number
           model_answer: string | null
           options: Json | null
           prompt: string
@@ -292,6 +305,7 @@ export type Database = {
           created_by?: string | null
           difficulty?: Database["public"]["Enums"]["question_difficulty"]
           id?: string
+          max_marks?: number
           model_answer?: string | null
           options?: Json | null
           prompt: string
@@ -307,6 +321,7 @@ export type Database = {
           created_by?: string | null
           difficulty?: Database["public"]["Enums"]["question_difficulty"]
           id?: string
+          max_marks?: number
           model_answer?: string | null
           options?: Json | null
           prompt?: string
@@ -468,6 +483,7 @@ export type Database = {
           starts_at: string | null
           status: Database["public"]["Enums"]["test_status"]
           title: string
+          total_marks: number | null
           updated_at: string
         }
         Insert: {
@@ -482,6 +498,7 @@ export type Database = {
           starts_at?: string | null
           status?: Database["public"]["Enums"]["test_status"]
           title: string
+          total_marks?: number | null
           updated_at?: string
         }
         Update: {
@@ -496,6 +513,7 @@ export type Database = {
           starts_at?: string | null
           status?: Database["public"]["Enums"]["test_status"]
           title?: string
+          total_marks?: number | null
           updated_at?: string
         }
         Relationships: [
@@ -570,7 +588,16 @@ export type Database = {
         Args: { _n: number; _pool: string[] }
         Returns: string[]
       }
+      bump_proctor_strike: {
+        Args: { _attempt_id: string; _kind: string }
+        Returns: number
+      }
       claim_active_slot: { Args: { _test_id: string }; Returns: boolean }
+      cleanup_old_source_documents: { Args: never; Returns: number }
+      force_zero_attempt: {
+        Args: { _attempt_id: string; _reason: string }
+        Returns: undefined
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
