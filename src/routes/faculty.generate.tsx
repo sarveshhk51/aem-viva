@@ -897,16 +897,39 @@ function QuestionEditor({
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium mb-1.5">
-                  Model answer
-                </label>
-                <textarea
-                  value={q.model_answer ?? ""}
-                  onChange={(e) => onChange({ model_answer: e.target.value })}
-                  rows={2}
-                  className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-                />
+              <div className="grid grid-cols-[1fr_120px] gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">
+                    Model answer
+                  </label>
+                  <textarea
+                    value={q.model_answer ?? ""}
+                    onChange={(e) => onChange({ model_answer: e.target.value })}
+                    rows={2}
+                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1.5">
+                    Max marks
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    step={1}
+                    value={q.max_marks}
+                    onChange={(e) =>
+                      onChange({
+                        max_marks: Math.max(
+                          1,
+                          Math.min(100, Number(e.target.value) || 1)
+                        ),
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                  />
+                </div>
               </div>
 
               <div className="flex justify-end gap-2">
