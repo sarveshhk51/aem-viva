@@ -126,16 +126,20 @@ function GeneratePage() {
       const { data } = await supabase
         .from("questions")
         .select(
-          "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer"
+          "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer,max_marks"
         )
         .eq("source_document_id", activeDoc.id)
         .order("created_at", { ascending: true });
       if (cancelled) return;
       const rows = ((data ?? []) as unknown[]).map((r) => {
-        const row = r as Omit<QuestionRow, "options"> & { options: unknown };
+        const row = r as Omit<QuestionRow, "options" | "max_marks"> & {
+          options: unknown;
+          max_marks: number | string | null;
+        };
         return {
           ...row,
           options: Array.isArray(row.options) ? (row.options as string[]) : null,
+          max_marks: row.max_marks == null ? 10 : Number(row.max_marks),
         } as QuestionRow;
       });
       setQuestions(rows);
@@ -146,30 +150,40 @@ function GeneratePage() {
     };
   }, [activeDoc]);
 
-  // Upload + parse
+  // Upload + parse, with one automatic retry on transient failure
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = "";
     if (!f || !user || !classroomId) return;
-    if (f.size > 25 * 1024 * 1024) {
-      toast.error("File too large (max 25MB).");
+    if (f.size === 0) {
+      toast.error("File is empty.");
+      return;
+    }
+    if (f.size > MAX_SIZE_MB * 1024 * 1024) {
+      toast.error(`File too large (max ${MAX_SIZE_MB}MB).`);
       return;
     }
     const lower = f.name.toLowerCase();
-    if (!lower.endsWith(".pdf") && !lower.endsWith(".pptx")) {
-      toast.error("Please upload a PDF or PPTX file.");
+    if (
+      !lower.endsWith(".pdf") &&
+      !lower.endsWith(".pptx") &&
+      !lower.endsWith(".docx")
+    ) {
+      toast.error("Please upload a PDF, PPTX, or DOCX file.");
       return;
     }
     setUploading(true);
+    let createdRow: SourceDoc | null = null;
     try {
-      const path = `${user.id}/${classroomId}/${Date.now()}-${f.name}`;
+      const safeName = f.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const path = `${user.id}/${classroomId}/${Date.now()}-${safeName}`;
       const { error: upErr } = await supabase.storage
         .from("source-docs")
         .upload(path, f, {
           contentType: f.type || "application/octet-stream",
           upsert: false,
         });
-      if (upErr) throw new Error(upErr.message);
+      if (upErr) throw new Error(`Upload failed: ${upErr.message}`);
 
       const { data: row, error: insErr } = await supabase
         .from("source_documents")
@@ -187,26 +201,40 @@ function GeneratePage() {
         .single();
       if (insErr || !row) throw new Error(insErr?.message ?? "Insert failed");
 
-      const created = row as SourceDoc;
-      setDocs((d) => [created, ...d]);
-      setActiveDoc(created);
+      createdRow = row as SourceDoc;
+      setDocs((d) => [createdRow!, ...d]);
+      setActiveDoc(createdRow);
       toast.success("Uploaded. Parsing…");
 
-      // Parse server-side
-      const result = await parseDocumentFn({ data: { documentId: created.id } });
+      // Parse server-side, with one retry on transient errors
+      let result = await parseDocumentFn({
+        data: { documentId: createdRow.id },
+      }).catch((err) => ({
+        ok: false as const,
+        error: err instanceof Error ? err.message : "Parse error",
+      }));
+      if (!result.ok) {
+        await new Promise((r) => setTimeout(r, 800));
+        result = await parseDocumentFn({
+          data: { documentId: createdRow.id },
+        }).catch((err) => ({
+          ok: false as const,
+          error: err instanceof Error ? err.message : "Parse error",
+        }));
+      }
+
       if (!result.ok) {
         toast.error(`Parse failed: ${result.error}`);
       } else {
         toast.success(`Parsed ${result.pageCount} page(s).`);
       }
       await reloadDocs(classroomId);
-      // Refresh active doc reference
       const { data: refreshed } = await supabase
         .from("source_documents")
         .select(
           "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
         )
-        .eq("id", created.id)
+        .eq("id", createdRow.id)
         .maybeSingle();
       if (refreshed) setActiveDoc(refreshed as SourceDoc);
     } catch (err) {
