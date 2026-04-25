@@ -8,6 +8,12 @@ import {
   evaluateAttemptQuestionFn,
   analyzeSnapshotFn,
 } from "@/server/documents.functions";
+import {
+  Proctor,
+  PHONE_STRIKE_LIMIT,
+  MULTI_PERSON_STRIKE_LIMIT,
+  type ProctorEvent,
+} from "@/lib/proctor";
 
 export const Route = createFileRoute("/student/tests")({
   component: TestPage,
