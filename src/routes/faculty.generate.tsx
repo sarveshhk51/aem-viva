@@ -150,21 +150,22 @@ function GeneratePage() {
     (async () => {
       const { data } = await supabase
         .from("questions")
-        .select(
-          "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer,max_marks"
-        )
+        .select(QUESTION_COLS)
         .eq("source_document_id", activeDoc.id)
+        .order("display_order", { ascending: true })
         .order("created_at", { ascending: true });
       if (cancelled) return;
       const rows = ((data ?? []) as unknown[]).map((r) => {
-        const row = r as Omit<QuestionRow, "options" | "max_marks"> & {
+        const row = r as Omit<QuestionRow, "options" | "max_marks" | "display_order"> & {
           options: unknown;
           max_marks: number | string | null;
+          display_order: number | string | null;
         };
         return {
           ...row,
           options: Array.isArray(row.options) ? (row.options as string[]) : null,
           max_marks: row.max_marks == null ? 10 : Number(row.max_marks),
+          display_order: row.display_order == null ? 0 : Number(row.display_order),
         } as QuestionRow;
       });
       setQuestions(rows);
