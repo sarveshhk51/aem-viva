@@ -377,8 +377,7 @@ function GeneratePage() {
     }
   };
 
-  const deleteQuestion = async (id: string) => {
-    if (!confirm("Delete this question? This can't be undone.")) return;
+  const performDeleteQuestion = async (id: string) => {
     const { error } = await supabase.from("questions").delete().eq("id", id);
     if (error) {
       toast.error(error.message);
@@ -393,16 +392,17 @@ function GeneratePage() {
     }
   };
 
-  const deleteDocument = async (doc: SourceDoc) => {
-    if (!confirm(`Delete "${doc.file_name}" and all its questions?`)) return;
-    // Storage cleanup is best-effort; questions cascade by ON DELETE? They don't — clear FK first.
+  const performDeleteDocument = async (doc: SourceDoc) => {
+    // Questions reference the doc (no cascade) — clear them first.
     await supabase.from("questions").delete().eq("source_document_id", doc.id);
-    const { error } = await supabase.from("source_documents").delete().eq("id", doc.id);
+    const { error } = await supabase
+      .from("source_documents")
+      .delete()
+      .eq("id", doc.id);
     if (error) {
       toast.error(error.message);
       return;
     }
-    await supabase.storage.from("source-docs").remove([doc.id]).catch(() => undefined);
     setDocs((d) => d.filter((x) => x.id !== doc.id));
     if (activeDoc?.id === doc.id) setActiveDoc(null);
     toast.success("Document deleted.");
