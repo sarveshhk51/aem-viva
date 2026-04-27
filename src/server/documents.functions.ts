@@ -239,13 +239,14 @@ export const reparseDocumentFn = createServerFn({ method: "POST" })
     }
   )
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await requireFacultyRole(userId);
     const { data: doc, error } = await supabase
       .from("source_documents")
       .select("id,file_name,mime_type")
       .eq("id", data.documentId)
       .maybeSingle();
-    if (error) throw new Error(error.message);
+    if (error) safeFail("reparse.lookup", error, "Document lookup failed");
     if (!doc) throw new Error("Document not found");
 
     await supabaseAdmin
@@ -316,12 +317,13 @@ export const generateQuestionsFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
+    await requireFacultyRole(userId);
     const { data: cls, error: clsErr } = await supabase
       .from("classrooms")
       .select("id")
       .eq("id", data.classroomId)
       .maybeSingle();
-    if (clsErr) throw new Error(clsErr.message);
+    if (clsErr) safeFail("generate.cls", clsErr, "Classroom lookup failed");
     if (!cls) throw new Error("Classroom not found or access denied");
 
     const { data: doc } = await supabase
