@@ -64,11 +64,15 @@ interface QuestionRow {
   correct_option_index: number | null;
   model_answer: string | null;
   max_marks: number;
+  display_order: number;
 }
 
 const ACCEPT =
   ".pdf,.pptx,.docx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const MAX_SIZE_MB = 25;
+
+const QUESTION_COLS =
+  "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer,max_marks,display_order";
 
 function GeneratePage() {
   const { user } = useAuth();
