@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Logo } from "@/components/Logo";
+import { BrandLogo } from "@/components/BrandLogo";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -31,6 +32,9 @@ function LandingPage() {
 
       <main className="relative flex-1 flex items-center justify-center px-6">
         <div className="w-full max-w-md text-center">
+          <div className="flex justify-center mb-8">
+            <BrandLogo size="xl" />
+          </div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-background/80 backdrop-blur border border-border text-[11px] font-medium text-muted-foreground mb-6">
             <span className="h-1.5 w-1.5 rounded-full bg-success" />
             Live · AI-proctored vivas
