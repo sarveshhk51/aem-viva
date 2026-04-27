@@ -235,6 +235,35 @@ function StatPill({ label, value }: { label: string; value: number }) {
   );
 }
 
+function StatusPill({ status }: { status: ExamStatus }) {
+  const map: Record<ExamStatus, { label: string; cls: string; dot: string }> = {
+    active: {
+      label: "Active",
+      cls: "bg-success/15 text-success border-success/30",
+      dot: "bg-success animate-pulse",
+    },
+    upcoming: {
+      label: "Upcoming",
+      cls: "bg-warning/15 text-warning-foreground border-warning/30",
+      dot: "bg-warning",
+    },
+    ended: {
+      label: "Ended",
+      cls: "bg-destructive/10 text-destructive border-destructive/30",
+      dot: "bg-destructive",
+    },
+  };
+  const s = map[status];
+  return (
+    <span
+      className={`absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full backdrop-blur text-[10px] font-semibold uppercase tracking-wider border ${s.cls}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
+      {s.label}
+    </span>
+  );
+}
+
 function CardSkeletonGrid() {
   return (
     <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
