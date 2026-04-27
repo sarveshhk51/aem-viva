@@ -238,18 +238,19 @@ export class Proctor {
 
     let serverCount = localCount;
     try {
-      const { data } = await withRetry(() =>
-        supabase.rpc("bump_proctor_strike", {
+      const data = await withRetry<number | null>(async () => {
+        const res = await supabase.rpc("bump_proctor_strike", {
           _attempt_id: this.opts.attemptId,
           _kind: kind,
-        }),
-      );
+        });
+        if (res.error) throw res.error;
+        return typeof res.data === "number" ? res.data : null;
+      });
       if (typeof data === "number") serverCount = data;
     } catch (err) {
       console.debug("bump_proctor_strike failed after retries", err);
     }
 
-    // Log the rich event (independent of the strike RPC)
     void this.logEvent(kind as ProctorEventKind, extra);
 
     const autoSubmit = serverCount > limit;
@@ -258,12 +259,14 @@ export class Proctor {
     if (autoSubmit && !this.stopped) {
       this.stop();
       try {
-        await withRetry(() =>
-          supabase.rpc("force_zero_attempt", {
+        await withRetry(async () => {
+          const res = await supabase.rpc("force_zero_attempt", {
             _attempt_id: this.opts.attemptId,
             _reason: reason,
-          }),
-        );
+          });
+          if (res.error) throw res.error;
+          return res.data;
+        });
       } catch (err) {
         console.error("force_zero_attempt failed", err);
       }
