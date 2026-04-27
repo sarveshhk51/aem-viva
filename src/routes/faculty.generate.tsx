@@ -322,8 +322,11 @@ function GeneratePage() {
     }
   };
 
-  const updateQuestion = (id: string, patch: Partial<QuestionRow>) =>
-    setQuestions((qs) => qs.map((q) => (q.id === id ? { ...q, ...patch } : q)));
+  const updateQuestion = useCallback(
+    (id: string, patch: Partial<QuestionRow>) =>
+      setQuestions((qs) => qs.map((q) => (q.id === id ? { ...q, ...patch } : q))),
+    [],
+  );
 
   const saveQuestion = async (q: QuestionRow) => {
     const { error } = await supabase
