@@ -311,9 +311,18 @@ function GeneratePage() {
   };
 
   const generate = async () => {
-    if (!activeDoc || !classroomId) return;
+    if (!classroomId) return;
     if ((editText?.trim().length ?? 0) < 200) {
       toast.error("Need at least 200 characters of source text.");
+      return;
+    }
+    // In combined mode, attach generated questions to the most recent parsed doc.
+    const targetDoc =
+      viewMode === "combined"
+        ? docs.find((d) => d.status === "parsed" && d.parsed_text)
+        : activeDoc;
+    if (!targetDoc) {
+      toast.error("Select a parsed document first.");
       return;
     }
     setGenerating(true);
@@ -321,7 +330,7 @@ function GeneratePage() {
       const res = await generateQuestionsFn({
         data: {
           classroomId,
-          documentId: activeDoc.id,
+          documentId: targetDoc.id,
           sourceText: editText,
           count: 50,
         },
