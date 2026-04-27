@@ -686,19 +686,30 @@ function GeneratePage() {
                       </div>
                     </div>
 
-                    <div className="divide-y divide-border">
-                      {filtered.map((q) => (
-                        <QuestionEditor
-                          key={q.id}
-                          q={q}
-                          selected={selectedIds.has(q.id)}
-                          onToggleSelect={() => toggleSelect(q.id)}
-                          onChange={(patch) => updateQuestion(q.id, patch)}
-                          onSave={() => saveQuestion(q)}
-                          onDelete={() => deleteQuestion(q.id)}
-                        />
-                      ))}
-                    </div>
+                    <DndContext
+                      sensors={sensors}
+                      collisionDetection={closestCenter}
+                      onDragEnd={handleDragEnd}
+                    >
+                      <SortableContext
+                        items={filtered.map((q) => q.id)}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        <div className="divide-y divide-border">
+                          {filtered.map((q) => (
+                            <SortableQuestion
+                              key={q.id}
+                              q={q}
+                              selected={selectedIds.has(q.id)}
+                              onToggleSelect={() => toggleSelect(q.id)}
+                              onChange={(patch) => updateQuestion(q.id, patch)}
+                              onSave={() => saveQuestion(q)}
+                              onDelete={() => deleteQuestion(q.id)}
+                            />
+                          ))}
+                        </div>
+                      </SortableContext>
+                    </DndContext>
                   </div>
                 )}
               </>
