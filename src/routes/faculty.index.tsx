@@ -47,6 +47,79 @@ function FacultyOverview() {
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Apply a partial update to a classroom both locally and in DB
+  async function patchClassroom(id: string, patch: Partial<Classroom>): Promise<void> {
+    const prevList = classrooms;
+    const prevActive = activeClassroom;
+    // Optimistic local update
+    setClassrooms((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    setActiveClassroom((c) => (c && c.id === id ? { ...c, ...patch } : c));
+    const { error } = await supabase.from("classrooms").update(patch).eq("id", id);
+    if (error) {
+      // Rollback
+      setClassrooms(prevList);
+      setActiveClassroom(prevActive);
+      toast.error(error.message);
+      throw error;
+    }
+  }
+
+  const startRename = () => {
+    if (!activeClassroom) return;
+    setRenameValue(activeClassroom.name);
+    setRenaming(true);
+  };
+
+  const saveRename = async () => {
+    if (!activeClassroom) return;
+    const next = renameValue.trim();
+    if (next.length < 2) {
+      toast.error("Name must be at least 2 characters.");
+      return;
+    }
+    if (next === activeClassroom.name) {
+      setRenaming(false);
+      return;
+    }
+    try {
+      await patchClassroom(activeClassroom.id, { name: next });
+      toast.success("Classroom renamed.");
+      setRenaming(false);
+    } catch {
+      /* error already toasted */
+    }
+  };
+
+  const toggleActive = async () => {
+    if (!activeClassroom) return;
+    const next = !activeClassroom.is_active;
+    try {
+      await patchClassroom(activeClassroom.id, { is_active: next });
+      toast.success(next ? "Classroom reopened for joins." : "Classroom closed for new joins.");
+    } catch {
+      /* error already toasted */
+    }
+  };
+
+  const deleteClassroom = async () => {
+    if (!activeClassroom) return;
+    const id = activeClassroom.id;
+    const name = activeClassroom.name;
+    const { error } = await supabase.from("classrooms").delete().eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    const remaining = classrooms.filter((c) => c.id !== id);
+    setClassrooms(remaining);
+    setActiveClassroom(remaining[0] ?? null);
+    setConfirmDelete(false);
+    toast.success(`Classroom "${name}" deleted.`);
+  };
 
   // Load classrooms
   useEffect(() => {
