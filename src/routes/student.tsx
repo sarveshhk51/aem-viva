@@ -37,11 +37,11 @@ const sections: NavSection[] = [
 ];
 
 export const Route = createFileRoute("/student")({
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async () => {
     if (typeof window === "undefined") return;
     const { data } = await supabase.auth.getSession();
     if (!data.session) {
-      throw redirect({ to: "/auth", search: { redirect: location.href } });
+      throw redirect({ to: "/login/student" });
     }
   },
   head: () => ({ meta: [{ title: "Student Dashboard — VivaAI" }] }),

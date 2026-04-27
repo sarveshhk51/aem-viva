@@ -68,11 +68,11 @@ const items: NavItem[] = [
 ];
 
 export const Route = createFileRoute("/faculty")({
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async () => {
     if (typeof window === "undefined") return;
     const { data } = await supabase.auth.getSession();
     if (!data.session) {
-      throw redirect({ to: "/auth", search: { redirect: location.href } });
+      throw redirect({ to: "/login/faculty" });
     }
     const { data: roles } = await supabase
       .from("user_roles")
