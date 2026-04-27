@@ -254,6 +254,47 @@ export type Database = {
         }
         Relationships: []
       }
+      proctor_events: {
+        Row: {
+          attempt_id: string
+          confidence: number | null
+          created_at: string
+          id: string
+          kind: string
+          person_count: number | null
+          phone_count: number | null
+          snapshot_path: string | null
+        }
+        Insert: {
+          attempt_id: string
+          confidence?: number | null
+          created_at?: string
+          id?: string
+          kind: string
+          person_count?: number | null
+          phone_count?: number | null
+          snapshot_path?: string | null
+        }
+        Update: {
+          attempt_id?: string
+          confidence?: number | null
+          created_at?: string
+          id?: string
+          kind?: string
+          person_count?: number | null
+          phone_count?: number | null
+          snapshot_path?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "proctor_events_attempt_id_fkey"
+            columns: ["attempt_id"]
+            isOneToOne: false
+            referencedRelation: "attempts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           avatar_url: string | null
@@ -479,6 +520,9 @@ export type Database = {
           ends_at: string | null
           id: string
           pool_question_ids: string[]
+          proctor_confidence: number
+          proctor_fps: number
+          proctor_resize: number
           questions_per_student: number
           starts_at: string | null
           status: Database["public"]["Enums"]["test_status"]
@@ -494,6 +538,9 @@ export type Database = {
           ends_at?: string | null
           id?: string
           pool_question_ids?: string[]
+          proctor_confidence?: number
+          proctor_fps?: number
+          proctor_resize?: number
           questions_per_student?: number
           starts_at?: string | null
           status?: Database["public"]["Enums"]["test_status"]
@@ -509,6 +556,9 @@ export type Database = {
           ends_at?: string | null
           id?: string
           pool_question_ids?: string[]
+          proctor_confidence?: number
+          proctor_fps?: number
+          proctor_resize?: number
           questions_per_student?: number
           starts_at?: string | null
           status?: Database["public"]["Enums"]["test_status"]

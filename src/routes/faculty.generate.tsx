@@ -72,6 +72,9 @@ function GeneratePage() {
   const [testDesc, setTestDesc] = useState("");
   const [perStudent, setPerStudent] = useState(10);
   const [duration, setDuration] = useState(15);
+  const [proctorFps, setProctorFps] = useState(0.5);
+  const [proctorResize, setProctorResize] = useState(416);
+  const [proctorConfidence, setProctorConfidence] = useState(0.5);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
 
@@ -377,6 +380,9 @@ function GeneratePage() {
       pool_question_ids: ids,
       questions_per_student: perStudent,
       duration_minutes: duration,
+      proctor_fps: proctorFps,
+      proctor_resize: proctorResize,
+      proctor_confidence: proctorConfidence,
       status: "published",
     });
     setPublishing(false);
@@ -707,6 +713,41 @@ function GeneratePage() {
                       }
                       className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
                     />
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-border p-3 space-y-2.5 bg-secondary/40">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold">Proctor sampling</span>
+                    <span className="text-[10px] text-muted-foreground font-mono">
+                      {proctorFps} fps · {proctorResize}px · {proctorConfidence.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="block">
+                      <span className="block text-[10px] text-muted-foreground mb-1">FPS</span>
+                      <input type="number" min={0.2} max={2} step={0.1}
+                        value={proctorFps}
+                        onChange={(e) => setProctorFps(Math.min(2, Math.max(0.2, Number(e.target.value) || 0.5)))}
+                        className="w-full px-2 py-1.5 rounded-lg bg-background border border-border text-xs"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="block text-[10px] text-muted-foreground mb-1">Resize</span>
+                      <input type="number" min={224} max={640} step={32}
+                        value={proctorResize}
+                        onChange={(e) => setProctorResize(Math.min(640, Math.max(224, Number(e.target.value) || 416)))}
+                        className="w-full px-2 py-1.5 rounded-lg bg-background border border-border text-xs"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="block text-[10px] text-muted-foreground mb-1">Confidence</span>
+                      <input type="number" min={0.3} max={0.9} step={0.05}
+                        value={proctorConfidence}
+                        onChange={(e) => setProctorConfidence(Math.min(0.9, Math.max(0.3, Number(e.target.value) || 0.5)))}
+                        className="w-full px-2 py-1.5 rounded-lg bg-background border border-border text-xs"
+                      />
+                    </label>
                   </div>
                 </div>
               </div>

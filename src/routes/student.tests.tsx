@@ -14,6 +14,10 @@ import {
   MULTI_PERSON_STRIKE_LIMIT,
   type ProctorEvent,
 } from "@/lib/proctor";
+import {
+  DEFAULT_PROCTOR_CONFIG,
+  type ProctorConfig,
+} from "@/lib/proctor-config";
 
 export const Route = createFileRoute("/student/tests")({
   component: TestPage,
@@ -49,6 +53,7 @@ interface ActiveAttempt {
   duration_minutes: number;
   title: string;
   questions: AttemptQuestion[];
+  proctorConfig: ProctorConfig;
 }
 
 type ViolationType = "tab_switch" | "blur" | "fullscreen_exit" | "other";
@@ -118,6 +123,7 @@ function TestPage() {
   const [phoneStrikes, setPhoneStrikes] = useState(0);
   const [multiStrikes, setMultiStrikes] = useState(0);
   const [proctorAlert, setProctorAlert] = useState<string | null>(null);
+  const [connState, setConnState] = useState<"online" | "offline" | "reconnecting">("online");
 
   const attemptRef = useRef<ActiveAttempt | null>(null);
   const submittedRef = useRef(false);
@@ -357,11 +363,13 @@ function TestPage() {
           await videoRef.current.play().catch(() => undefined);
         }
 
-        // Start in-browser proctor (phone + multi-person). Loads model lazily.
+        // Start in-browser proctor with the test's configured sampling.
         if (videoRef.current) {
           const proctor = new Proctor({
             attemptId: attempt.id,
             video: videoRef.current,
+            config: attempt.proctorConfig,
+            onConnectionChange: (s) => setConnState(s),
             onEvent: (e: ProctorEvent) => {
               if (e.kind === "phone") setPhoneStrikes(e.count);
               else setMultiStrikes(e.count);
@@ -385,7 +393,7 @@ function TestPage() {
           void proctor.start();
         }
 
-        // Server-side snapshot backup every 30s (lower frequency since proctor handles realtime)
+        // Server-side snapshot backup every 30s (faculty live-view feed).
         snapTimer = setInterval(() => void captureAndUpload(), 30000);
         setTimeout(() => void captureAndUpload(), 6000);
       } catch {
@@ -418,10 +426,22 @@ function TestPage() {
     const dataUrl = c.toDataURL("image/jpeg", 0.6);
     const blob = await (await fetch(dataUrl)).blob();
     const path = `${user.id}/${a.id}/${Date.now()}.jpg`;
-    const { error: upErr } = await supabase.storage
-      .from("viva-snapshots")
-      .upload(path, blob, { contentType: "image/jpeg" });
-    if (upErr) return;
+
+    // Retry upload with exponential backoff so a transient drop doesn't kill
+    // the faculty live-view feed.
+    let uploaded = false;
+    for (let i = 0; i < 3 && !uploaded; i++) {
+      const { error: upErr } = await supabase.storage
+        .from("viva-snapshots")
+        .upload(path, blob, { contentType: "image/jpeg" });
+      if (!upErr) {
+        uploaded = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 600 * Math.pow(2, i)));
+    }
+    if (!uploaded) return;
+
     try {
       await analyzeSnapshotFn({
         data: { attemptId: a.id, imageDataUrl: dataUrl, storagePath: path },
@@ -509,6 +529,18 @@ function TestPage() {
         .single();
       if (!attemptRow) throw new Error("Attempt not found");
 
+      // Load this test's proctor configuration (defaults applied if columns are null).
+      const { data: testRow } = await supabase
+        .from("tests")
+        .select("proctor_fps,proctor_resize,proctor_confidence")
+        .eq("id", test.id)
+        .single();
+      const proctorConfig: ProctorConfig = {
+        fps: Number(testRow?.proctor_fps ?? DEFAULT_PROCTOR_CONFIG.fps),
+        resize: Number(testRow?.proctor_resize ?? DEFAULT_PROCTOR_CONFIG.resize),
+        confidence: Number(testRow?.proctor_confidence ?? DEFAULT_PROCTOR_CONFIG.confidence),
+      };
+
       const { data: aqRows } = await supabase
         .from("attempt_questions")
         .select("id,order_index,question_id,transcript,ai_score,ai_feedback")
@@ -542,6 +574,7 @@ function TestPage() {
         duration_minutes: test.duration_minutes,
         title: test.title,
         questions,
+        proctorConfig,
       });
       setIdx(0);
       setPaused(false);
@@ -978,8 +1011,16 @@ function TestPage() {
         <canvas ref={canvasRef} className="hidden" />
         <div className="px-3 py-1.5 text-[10px] text-muted-foreground flex items-center justify-between gap-1.5">
           <span className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
-            AI proctor
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                connState === "online"
+                  ? "bg-destructive animate-pulse"
+                  : connState === "offline"
+                    ? "bg-muted-foreground"
+                    : "bg-warning animate-pulse"
+              }`}
+            />
+            {connState === "online" ? "AI proctor" : connState === "offline" ? "Offline" : "Reconnecting"}
           </span>
           <span className="tabular-nums">
             <span className={phoneStrikes > 0 ? "text-destructive font-medium" : ""}>
@@ -991,6 +1032,11 @@ function TestPage() {
             </span>
           </span>
         </div>
+        {attempt?.proctorConfig && (
+          <div className="px-3 pb-1.5 text-[9px] text-muted-foreground/70 font-mono text-center">
+            {attempt.proctorConfig.fps} fps · {attempt.proctorConfig.resize}px · conf {attempt.proctorConfig.confidence.toFixed(2)}
+          </div>
+        )}
       </div>
     </div>
   );
