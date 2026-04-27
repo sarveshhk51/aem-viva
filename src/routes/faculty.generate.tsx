@@ -91,6 +91,7 @@ function GeneratePage() {
   } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [editText, setEditText] = useState("");
+  const [viewMode, setViewMode] = useState<"single" | "combined">("single");
   const [filterTopic, setFilterTopic] = useState<string>("all");
   const [filterDiff, setFilterDiff] = useState<string>("all");
 
