@@ -84,11 +84,20 @@ function GeneratePage() {
   const [activeDoc, setActiveDoc] = useState<SourceDoc | null>(null);
   const [questions, setQuestions] = useState<QuestionRow[]>([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    current: number;
+    total: number;
+    fileName: string;
+    phase: "reading" | "extracting" | "saving";
+  } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [editText, setEditText] = useState("");
   const [filterTopic, setFilterTopic] = useState<string>("all");
   const [filterDiff, setFilterDiff] = useState<string>("all");
+
+  // Confirm dialogs (replace native confirm())
+  const [confirmDeleteDocId, setConfirmDeleteDocId] = useState<string | null>(null);
+  const [confirmDeleteQId, setConfirmDeleteQId] = useState<string | null>(null);
 
   // Publish form
   const [showPublish, setShowPublish] = useState(false);
