@@ -182,10 +182,34 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
 export const reparseDocumentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
-    (d: { documentId: string; fileBase64: string; mimeType?: string | null; fileName?: string }) => {
+    (d: {
+      documentId: string;
+      fileBase64: string;
+      mimeType?: string | null;
+      fileName?: string;
+      sizeBytes?: number;
+    }) => {
       if (!d?.documentId) throw new Error("documentId is required");
       if (!d?.fileBase64) throw new Error("fileBase64 is required");
-      return d;
+      if (d.sizeBytes && d.sizeBytes > MAX_BYTES)
+        throw new Error("File exceeds 30 MB limit");
+      const mt = d.mimeType ?? "";
+      const fn = (d.fileName ?? "").toLowerCase();
+      if (!ALLOWED_MIME.has(mt)) {
+        if (
+          !fn.endsWith(".pdf") &&
+          !fn.endsWith(".pptx") &&
+          !fn.endsWith(".docx")
+        ) {
+          throw new Error("Unsupported file type. Upload PDF, PPTX, or DOCX.");
+        }
+      }
+      return {
+        documentId: d.documentId,
+        fileBase64: d.fileBase64,
+        mimeType: mt,
+        fileName: (d.fileName ?? "").slice(0, 255),
+      };
     }
   )
   .handler(async ({ data, context }) => {
@@ -383,15 +407,19 @@ export const evaluateAttemptQuestionFn = createServerFn({ method: "POST" })
 /** Analyze a webcam snapshot and log the verdict. */
 export const analyzeSnapshotFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { attemptId: string; imageDataUrl: string; storagePath: string }) => {
+  .inputValidator((d: { attemptId: string; imageDataUrl: string }) => {
     if (!d?.attemptId) throw new Error("attemptId required");
+    if (typeof d.attemptId !== "string" || d.attemptId.length > 64)
+      throw new Error("Invalid attemptId");
     if (!d?.imageDataUrl?.startsWith("data:image/"))
       throw new Error("Invalid image data");
-    if (!d?.storagePath) throw new Error("storagePath required");
-    return d;
+    // Cap payload size: ~1.5 MB base64 image max
+    if (d.imageDataUrl.length > 2_000_000)
+      throw new Error("Snapshot too large");
+    return { attemptId: d.attemptId, imageDataUrl: d.imageDataUrl };
   })
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
     // Verify attempt belongs to caller
     const { data: att } = await supabase
       .from("attempts")
@@ -399,6 +427,7 @@ export const analyzeSnapshotFn = createServerFn({ method: "POST" })
       .eq("id", data.attemptId)
       .maybeSingle();
     if (!att) throw new Error("Attempt not found");
+    if (att.student_id !== userId) throw new Error("Forbidden");
 
     let analysis;
     try {
@@ -410,9 +439,12 @@ export const analyzeSnapshotFn = createServerFn({ method: "POST" })
       };
     }
 
+    // SERVER-DERIVED storage path — never trust the client.
+    const storagePath = `${userId}/${data.attemptId}/${Date.now()}.jpg`;
+
     await supabaseAdmin.from("attempt_snapshots").insert({
       attempt_id: data.attemptId,
-      storage_path: data.storagePath,
+      storage_path: storagePath,
       ai_verdict: analysis.verdict,
       ai_notes: analysis.notes,
     });
