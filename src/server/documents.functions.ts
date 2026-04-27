@@ -18,10 +18,7 @@ function safeFail(scope: string, err: unknown, userMessage: string): never {
 }
 
 /** Verify the caller has the faculty (or admin) role. */
-async function requireFacultyRole(
-  supabase: ReturnType<typeof supabaseAdmin extends infer T ? T : never> extends never ? unknown : unknown,
-  userId: string,
-): Promise<void> {
+async function requireFacultyRole(userId: string): Promise<void> {
   const { data, error } = await supabaseAdmin
     .from("user_roles")
     .select("role")
