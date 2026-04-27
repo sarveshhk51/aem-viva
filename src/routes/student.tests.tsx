@@ -216,17 +216,14 @@ function TestPage() {
       ).length;
       setAheadOfMe((active && active.student_id !== user.id ? 1 : 0) + waitingAhead);
 
-      // Look up active student name (best effort)
+      // Look up active student name via the email-free RPC.
       if (active && active.student_id !== user.id) {
-        const { data: prof } = await supabase
-          .from("profiles")
-          .select("full_name,email")
-          .eq("id", active.student_id)
-          .maybeSingle();
+        const { data: rows } = await supabase.rpc("get_classmate_basic", {
+          _user_id: active.student_id,
+        });
+        const prof = Array.isArray(rows) ? rows[0] : null;
         setActiveStudentName(
-          prof?.full_name?.trim() ||
-            prof?.email?.split("@")[0] ||
-            "another student"
+          (prof?.full_name?.trim() as string | undefined) || "another student"
         );
       } else {
         setActiveStudentName(null);
