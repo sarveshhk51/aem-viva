@@ -705,7 +705,9 @@ function GeneratePage() {
                               q={q}
                               selected={selectedIds.has(q.id)}
                               onToggleSelect={() => toggleSelect(q.id)}
-                              onChange={(patch) => updateQuestion(q.id, patch)}
+                              onChange={(patch: Partial<QuestionRow>) =>
+                                updateQuestion(q.id, patch)
+                              }
                               onSave={() => saveQuestion(q)}
                               onDelete={() => deleteQuestion(q.id)}
                             />
