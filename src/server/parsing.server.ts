@@ -214,18 +214,40 @@ function decodeXmlEntities(s: string) {
     .replace(/&amp;/g, "&");
 }
 
-/** Parse a .docx buffer using mammoth (rawText). */
+/** Parse a .docx buffer using mammoth, with a JSZip XML fallback. */
 export async function parseDocx(buffer: ArrayBuffer): Promise<ParsedDocument> {
-  const result = await mammoth.extractRawText({
-    arrayBuffer: buffer,
-  } as { arrayBuffer: ArrayBuffer });
-  const text = normalize(result.value ?? "");
+  let text = "";
+  try {
+    const result = await mammoth.extractRawText({
+      arrayBuffer: buffer,
+    } as { arrayBuffer: ArrayBuffer });
+    text = normalize(result?.value ?? "");
+  } catch (e) {
+    console.warn("[parseDocx] mammoth failed, falling back to XML:", e);
+  }
+  if (text.length < 50) {
+    // Fallback: unzip and read word/document.xml directly.
+    try {
+      const zip = await JSZip.loadAsync(buffer);
+      const docXml = zip.file("word/document.xml");
+      if (docXml) {
+        const xml = await docXml.async("string");
+        const matches = Array.from(xml.matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g));
+        const raw = matches.map((m) => decodeXmlEntities(m[1])).join(" ");
+        const fallback = normalize(raw);
+        if (fallback.length > text.length) text = fallback;
+      }
+    } catch (e) {
+      console.warn("[parseDocx] zip fallback failed:", e);
+    }
+  }
+  if (!text) {
+    throw new Error(
+      "Could not extract text from this DOCX. The file may be corrupted, password-protected, or contain only images.",
+    );
+  }
   const pageCount = Math.max(1, Math.ceil(text.length / 3000));
-  return {
-    text: text || "(No extractable text in this DOCX.)",
-    pageCount,
-    pages: [{ index: 1, text }],
-  };
+  return { text, pageCount, pages: [{ index: 1, text }] };
 }
 
 export async function parseDocument(
