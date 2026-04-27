@@ -444,7 +444,7 @@ function TestPage() {
 
     try {
       await analyzeSnapshotFn({
-        data: { attemptId: a.id, imageDataUrl: dataUrl, storagePath: path },
+        data: { attemptId: a.id, imageDataUrl: dataUrl },
       });
     } catch {
       /* ignore vision errors */
