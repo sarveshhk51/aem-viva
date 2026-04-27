@@ -1,0 +1,303 @@
+/**
+ * Faculty live-view: snapshot-based feed using the same event schema we'd
+ * use with LiveKit/SFU. Subscribes to attempt_snapshots + proctor_events
+ * via realtime and renders the latest frame per active student.
+ *
+ * To upgrade to true WebRTC later, swap the snapshot signed-URL for a
+ * <video> element bound to a LiveKit Room track — the event schema and
+ * faculty UI stay identical.
+ */
+import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth, displayName, type Profile } from "@/lib/auth";
+
+export const Route = createFileRoute("/faculty/live")({
+  head: () => ({ meta: [{ title: "Live View — VivaAI" }] }),
+  component: LivePage,
+});
+
+interface ActiveCard {
+  attempt_id: string;
+  student_id: string;
+  student_name: string;
+  test_title: string;
+  phone_strikes: number;
+  multi_strikes: number;
+  latest_snapshot_url: string | null;
+  latest_event_at: string | null;
+}
+
+interface TimelineEvent {
+  id: string;
+  attempt_id: string;
+  kind: "phone" | "multi_person" | "no_person" | "heartbeat" | "reconnect";
+  confidence: number | null;
+  person_count: number | null;
+  phone_count: number | null;
+  created_at: string;
+  student_name: string;
+}
+
+type FilterKind = "all" | "phone" | "multi_person";
+
+function LivePage() {
+  const { user } = useAuth();
+  const [cards, setCards] = useState<ActiveCard[]>([]);
+  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [filter, setFilter] = useState<FilterKind>("all");
+  const [selectedAttempt, setSelectedAttempt] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const reload = useCallback(async () => {
+    if (!user) return;
+    const { data: cls } = await supabase
+      .from("classrooms")
+      .select("id")
+      .eq("faculty_id", user.id);
+    const classIds = (cls ?? []).map((c) => c.id);
+    if (classIds.length === 0) {
+      setCards([]); setEvents([]); setLoading(false); return;
+    }
+    const { data: tests } = await supabase
+      .from("tests").select("id,title").in("classroom_id", classIds);
+    const titleMap = new Map((tests ?? []).map((t) => [t.id, t.title]));
+    const testIds = (tests ?? []).map((t) => t.id);
+    if (testIds.length === 0) { setCards([]); setEvents([]); setLoading(false); return; }
+
+    const { data: atts } = await supabase
+      .from("attempts")
+      .select("id,test_id,student_id,phone_strikes,multi_person_strikes,status")
+      .in("test_id", testIds)
+      .in("status", ["in_progress", "paused"]);
+
+    const studentIds = Array.from(new Set((atts ?? []).map((a) => a.student_id)));
+    const profMap = new Map<string, Profile>();
+    if (studentIds.length > 0) {
+      const { data: profs } = await supabase
+        .from("profiles").select("id,email,full_name,avatar_url").in("id", studentIds);
+      (profs ?? []).forEach((p) => profMap.set(p.id, p as Profile));
+    }
+    const attemptIds = (atts ?? []).map((a) => a.id);
+
+    // Latest snapshot per attempt
+    const snapMap = new Map<string, { path: string; created_at: string }>();
+    if (attemptIds.length > 0) {
+      const { data: snaps } = await supabase
+        .from("attempt_snapshots")
+        .select("attempt_id,storage_path,created_at")
+        .in("attempt_id", attemptIds)
+        .order("created_at", { ascending: false })
+        .limit(200);
+      (snaps ?? []).forEach((s) => {
+        if (!snapMap.has(s.attempt_id)) snapMap.set(s.attempt_id, { path: s.storage_path, created_at: s.created_at });
+      });
+    }
+
+    // Sign URLs in parallel
+    const cardList: ActiveCard[] = await Promise.all(
+      (atts ?? []).map(async (a) => {
+        const snap = snapMap.get(a.id);
+        let url: string | null = null;
+        if (snap) {
+          const { data: signed } = await supabase.storage
+            .from("viva-snapshots").createSignedUrl(snap.path, 60);
+          url = signed?.signedUrl ?? null;
+        }
+        return {
+          attempt_id: a.id,
+          student_id: a.student_id,
+          student_name: displayName(profMap.get(a.student_id) ?? null),
+          test_title: titleMap.get(a.test_id) ?? "Test",
+          phone_strikes: a.phone_strikes,
+          multi_strikes: a.multi_person_strikes,
+          latest_snapshot_url: url,
+          latest_event_at: snap?.created_at ?? null,
+        };
+      }),
+    );
+    setCards(cardList);
+
+    // Recent timeline events (skip heartbeats from default view; filter handles that)
+    if (attemptIds.length > 0) {
+      const { data: evs } = await supabase
+        .from("proctor_events")
+        .select("id,attempt_id,kind,confidence,person_count,phone_count,created_at")
+        .in("attempt_id", attemptIds)
+        .in("kind", ["phone", "multi_person", "no_person", "reconnect"])
+        .order("created_at", { ascending: false })
+        .limit(80);
+      const nameMap = new Map(cardList.map((c) => [c.attempt_id, c.student_name]));
+      setEvents(
+        (evs ?? []).map((e) => ({
+          ...e,
+          kind: e.kind as TimelineEvent["kind"],
+          student_name: nameMap.get(e.attempt_id) ?? "Student",
+        })),
+      );
+    }
+    setLoading(false);
+  }, [user]);
+
+  useEffect(() => { void reload(); }, [reload]);
+
+  // Realtime: refresh on snapshot/event/attempt changes
+  useEffect(() => {
+    const ch = supabase
+      .channel("faculty-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "proctor_events" }, () => void reload())
+      .on("postgres_changes", { event: "*", schema: "public", table: "attempt_snapshots" }, () => void reload())
+      .on("postgres_changes", { event: "*", schema: "public", table: "attempts" }, () => void reload())
+      .subscribe();
+    return () => { void supabase.removeChannel(ch); };
+  }, [reload]);
+
+  const filteredEvents = useMemo(() => {
+    let list = events;
+    if (filter !== "all") list = list.filter((e) => e.kind === filter);
+    if (selectedAttempt) list = list.filter((e) => e.attempt_id === selectedAttempt);
+    return list;
+  }, [events, filter, selectedAttempt]);
+
+  const counts = useMemo(() => {
+    const phone = events.filter((e) => e.kind === "phone").length;
+    const multi = events.filter((e) => e.kind === "multi_person").length;
+    return { phone, multi, total: events.length };
+  }, [events]);
+
+  return (
+    <div className="space-y-8">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm text-muted-foreground">Live proctoring view</p>
+          <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight">
+            Active sessions
+          </h1>
+        </div>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="h-2 w-2 rounded-full bg-success animate-pulse" />
+          <span className="text-muted-foreground">Realtime · snapshot transport</span>
+        </div>
+      </header>
+
+      {/* Live grid */}
+      {loading ? (
+        <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">Loading…</div>
+      ) : cards.length === 0 ? (
+        <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
+          No active sessions. When students start a viva, their feed appears here.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {cards.map((c) => {
+            const active = selectedAttempt === c.attempt_id;
+            return (
+              <motion.button
+                key={c.attempt_id}
+                layout
+                onClick={() => setSelectedAttempt(active ? null : c.attempt_id)}
+                className={`text-left rounded-2xl overflow-hidden border ${active ? "border-primary ring-4 ring-primary/15" : "border-border"} bg-background card-lift`}
+              >
+                <div className="aspect-video bg-black relative">
+                  {c.latest_snapshot_url ? (
+                    <img src={c.latest_snapshot_url} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">Awaiting frame…</div>
+                  )}
+                  <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-medium flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" /> LIVE
+                  </div>
+                  {(c.phone_strikes > 0 || c.multi_strikes > 0) && (
+                    <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-destructive text-destructive-foreground text-[10px] font-mono">
+                      📱{c.phone_strikes} 👥{c.multi_strikes}
+                    </div>
+                  )}
+                </div>
+                <div className="p-3">
+                  <div className="text-sm font-semibold truncate">{c.student_name}</div>
+                  <div className="text-xs text-muted-foreground truncate">{c.test_title}</div>
+                </div>
+              </motion.button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Timeline */}
+      <div className="rounded-3xl bg-background border border-border overflow-hidden">
+        <div className="px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-semibold">Violation timeline</h2>
+            <div className="text-xs text-muted-foreground mt-0.5">
+              {counts.total} events · 📱 {counts.phone} · 👥 {counts.multi}
+              {selectedAttempt && " · filtered to selected student"}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 text-xs">
+            {(["all", "phone", "multi_person"] as FilterKind[]).map((k) => (
+              <button
+                key={k}
+                onClick={() => setFilter(k)}
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                  filter === k ? "bg-foreground text-primary-foreground" : "text-muted-foreground hover:bg-secondary"
+                }`}
+              >
+                {k === "all" ? "All" : k === "phone" ? "📱 Phone" : "👥 Multi-person"}
+              </button>
+            ))}
+            {selectedAttempt && (
+              <button onClick={() => setSelectedAttempt(null)} className="px-3 py-1.5 rounded-lg text-muted-foreground hover:bg-secondary">
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+        {filteredEvents.length === 0 ? (
+          <div className="px-6 py-8 text-center text-sm text-muted-foreground">No events match this filter.</div>
+        ) : (
+          <div className="divide-y divide-border max-h-[28rem] overflow-y-auto">
+            <AnimatePresence initial={false}>
+              {filteredEvents.map((e) => (
+                <motion.div
+                  key={e.id}
+                  initial={{ opacity: 0, x: -6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="px-6 py-3 flex items-center justify-between text-sm"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className={`text-base ${e.kind === "phone" ? "" : e.kind === "multi_person" ? "" : "opacity-50"}`}>
+                      {e.kind === "phone" ? "📱" : e.kind === "multi_person" ? "👥" : e.kind === "no_person" ? "👤" : "🔄"}
+                    </span>
+                    <button
+                      onClick={() => setSelectedAttempt(e.attempt_id)}
+                      className="font-medium truncate hover:underline"
+                    >
+                      {e.student_name}
+                    </button>
+                    <span className="text-xs text-muted-foreground font-mono">
+                      {e.confidence !== null && `conf ${Number(e.confidence).toFixed(2)}`}
+                      {e.person_count !== null && ` · ${e.person_count}p`}
+                    </span>
+                  </div>
+                  <span className="text-xs text-muted-foreground">{timeAgo(e.created_at)}</span>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function timeAgo(iso: string) {
+  const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
