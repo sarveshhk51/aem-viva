@@ -371,7 +371,6 @@ export type Database = {
           model_answer: string | null
           options: Json | null
           prompt: string
-          source_document_id: string | null
           topic: string | null
           type: Database["public"]["Enums"]["question_type"]
           updated_at: string
@@ -388,7 +387,6 @@ export type Database = {
           model_answer?: string | null
           options?: Json | null
           prompt: string
-          source_document_id?: string | null
           topic?: string | null
           type?: Database["public"]["Enums"]["question_type"]
           updated_at?: string
@@ -405,7 +403,6 @@ export type Database = {
           model_answer?: string | null
           options?: Json | null
           prompt?: string
-          source_document_id?: string | null
           topic?: string | null
           type?: Database["public"]["Enums"]["question_type"]
           updated_at?: string
@@ -416,13 +413,6 @@ export type Database = {
             columns: ["classroom_id"]
             isOneToOne: false
             referencedRelation: "classrooms"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "questions_source_document_id_fkey"
-            columns: ["source_document_id"]
-            isOneToOne: false
-            referencedRelation: "source_documents"
             referencedColumns: ["id"]
           },
         ]
@@ -465,90 +455,38 @@ export type Database = {
           },
         ]
       }
-      source_documents: {
+      start_requests: {
         Row: {
-          classroom_id: string
-          created_at: string
-          error_message: string | null
-          file_name: string
+          attempt_id: string | null
           id: string
-          mime_type: string | null
-          parsed_text: string | null
-          status: Database["public"]["Enums"]["doc_status"]
-          storage_path: string
-          updated_at: string
-          uploader_id: string
-        }
-        Insert: {
-          classroom_id: string
-          created_at?: string
-          error_message?: string | null
-          file_name: string
-          id?: string
-          mime_type?: string | null
-          parsed_text?: string | null
-          status?: Database["public"]["Enums"]["doc_status"]
-          storage_path: string
-          updated_at?: string
-          uploader_id: string
-        }
-        Update: {
-          classroom_id?: string
-          created_at?: string
-          error_message?: string | null
-          file_name?: string
-          id?: string
-          mime_type?: string | null
-          parsed_text?: string | null
-          status?: Database["public"]["Enums"]["doc_status"]
-          storage_path?: string
-          updated_at?: string
-          uploader_id?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "source_documents_classroom_id_fkey"
-            columns: ["classroom_id"]
-            isOneToOne: false
-            referencedRelation: "classrooms"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      test_queue: {
-        Row: {
-          id: string
-          joined_at: string
-          position: number
-          status: string
+          requested_at: string
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: Database["public"]["Enums"]["start_request_status"]
           student_id: string
           test_id: string
         }
         Insert: {
+          attempt_id?: string | null
           id?: string
-          joined_at?: string
-          position: number
-          status?: string
+          requested_at?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: Database["public"]["Enums"]["start_request_status"]
           student_id: string
           test_id: string
         }
         Update: {
+          attempt_id?: string | null
           id?: string
-          joined_at?: string
-          position?: number
-          status?: string
+          requested_at?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: Database["public"]["Enums"]["start_request_status"]
           student_id?: string
           test_id?: string
         }
-        Relationships: [
-          {
-            foreignKeyName: "test_queue_test_id_fkey"
-            columns: ["test_id"]
-            isOneToOne: false
-            referencedRelation: "tests"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       tests: {
         Row: {
@@ -681,8 +619,10 @@ export type Database = {
         Args: { _attempt_id: string; _kind: string }
         Returns: number
       }
-      claim_active_slot: { Args: { _test_id: string }; Returns: boolean }
-      cleanup_old_source_documents: { Args: never; Returns: number }
+      cancel_start_request: {
+        Args: { _request_id: string }
+        Returns: undefined
+      }
       force_zero_attempt: {
         Args: { _attempt_id: string; _reason: string }
         Returns: undefined
@@ -719,7 +659,6 @@ export type Database = {
         Returns: boolean
       }
       join_classroom_by_code: { Args: { _code: string }; Returns: string }
-      join_test_queue: { Args: { _test_id: string }; Returns: number }
       notify_classroom_students: {
         Args: {
           _body: string
@@ -731,14 +670,18 @@ export type Database = {
         }
         Returns: number
       }
-      release_active_slot: { Args: { _test_id: string }; Returns: undefined }
       request_resume: {
         Args: { _attempt_id: string; _reason: string }
         Returns: string
       }
+      request_test_start: { Args: { _test_id: string }; Returns: string }
       review_resume: {
         Args: { _approve: boolean; _request_id: string }
         Returns: undefined
+      }
+      review_start_request: {
+        Args: { _approve: boolean; _request_id: string }
+        Returns: string
       }
       start_attempt: { Args: { _test_id: string }; Returns: string }
       submit_attempt: { Args: { _attempt_id: string }; Returns: number }
@@ -750,10 +693,15 @@ export type Database = {
     Enums: {
       app_role: "admin" | "faculty" | "student"
       attempt_status: "in_progress" | "paused" | "submitted" | "locked"
-      doc_status: "uploaded" | "parsing" | "parsed" | "failed"
       question_difficulty: "easy" | "medium" | "hard"
       question_type: "mcq" | "descriptive"
       resume_status: "pending" | "approved" | "denied"
+      start_request_status:
+        | "pending"
+        | "approved"
+        | "rejected"
+        | "cancelled"
+        | "expired"
       test_status: "draft" | "published" | "closed"
       violation_type: "tab_switch" | "blur" | "fullscreen_exit" | "other"
     }
@@ -885,10 +833,16 @@ export const Constants = {
     Enums: {
       app_role: ["admin", "faculty", "student"],
       attempt_status: ["in_progress", "paused", "submitted", "locked"],
-      doc_status: ["uploaded", "parsing", "parsed", "failed"],
       question_difficulty: ["easy", "medium", "hard"],
       question_type: ["mcq", "descriptive"],
       resume_status: ["pending", "approved", "denied"],
+      start_request_status: [
+        "pending",
+        "approved",
+        "rejected",
+        "cancelled",
+        "expired",
+      ],
       test_status: ["draft", "published", "closed"],
       violation_type: ["tab_switch", "blur", "fullscreen_exit", "other"],
     },
