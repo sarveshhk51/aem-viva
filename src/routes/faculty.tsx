@@ -1,4 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
+import { supabase } from "@/integrations/supabase/client";
 import { DashboardShell, type NavItem } from "@/components/DashboardShell";
 
 const items: NavItem[] = [
@@ -67,6 +68,23 @@ const items: NavItem[] = [
 ];
 
 export const Route = createFileRoute("/faculty")({
+  beforeLoad: async ({ location }) => {
+    if (typeof window === "undefined") return;
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) {
+      throw redirect({ to: "/auth", search: { redirect: location.href } });
+    }
+    const { data: roles } = await supabase
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", data.session.user.id);
+    const hasFaculty = (roles ?? []).some(
+      (r: { role: string }) => r.role === "faculty" || r.role === "admin",
+    );
+    if (!hasFaculty) {
+      throw redirect({ to: "/student" });
+    }
+  },
   head: () => ({ meta: [{ title: "Faculty Dashboard — VivaAI" }] }),
   component: () => <DashboardShell role="faculty" items={items} />,
 });

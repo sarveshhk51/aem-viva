@@ -1,5 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { LayoutGrid, FileText, BarChart3, PlusCircle } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
 import { DashboardShell, type NavSection } from "@/components/DashboardShell";
 
 const sections: NavSection[] = [
@@ -36,6 +37,13 @@ const sections: NavSection[] = [
 ];
 
 export const Route = createFileRoute("/student")({
+  beforeLoad: async ({ location }) => {
+    if (typeof window === "undefined") return;
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) {
+      throw redirect({ to: "/auth", search: { redirect: location.href } });
+    }
+  },
   head: () => ({ meta: [{ title: "Student Dashboard — VivaAI" }] }),
   component: () => <DashboardShell role="student" sections={sections} />,
 });
