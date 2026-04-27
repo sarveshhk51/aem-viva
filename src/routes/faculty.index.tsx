@@ -516,6 +516,56 @@ function FacultyOverview() {
           )}
         </div>
       )}
+
+      {/* Delete classroom confirmation */}
+      <AnimatePresence>
+        {confirmDelete && activeClassroom && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setConfirmDelete(false)}
+            className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-background border border-border p-6 shadow-elevated"
+            >
+              <div className="flex items-start gap-3">
+                <div className="h-10 w-10 rounded-2xl bg-destructive/15 text-destructive flex items-center justify-center shrink-0">
+                  <Trash2 className="h-5 w-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="font-display text-lg font-semibold tracking-tight">
+                    Delete "{activeClassroom.name}"?
+                  </h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    This permanently removes the classroom, its enrollments, tests, and questions.
+                    This cannot be undone.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  onClick={() => setConfirmDelete(false)}
+                  className="text-sm font-medium px-4 py-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={deleteClassroom}
+                  className="text-sm font-medium px-4 py-2 rounded-xl bg-destructive text-destructive-foreground hover:opacity-90"
+                >
+                  Delete classroom
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
