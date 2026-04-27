@@ -525,23 +525,38 @@ function GeneratePage() {
             ) : (
               <div className="divide-y divide-border max-h-[60vh] overflow-y-auto">
                 {docs.map((d) => (
-                  <button
+                  <div
                     key={d.id}
-                    onClick={() => setActiveDoc(d)}
-                    className={`w-full text-left px-4 py-3 hover:bg-secondary/50 transition-colors ${
+                    className={`group flex items-center gap-1 px-2 hover:bg-secondary/50 transition-colors ${
                       activeDoc?.id === d.id ? "bg-secondary" : ""
                     }`}
                   >
-                    <div className="text-sm font-medium truncate">
-                      {d.file_name}
-                    </div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <StatusPill status={d.status} />
-                      <span className="text-[10px] text-muted-foreground">
-                        {timeAgo(d.created_at)}
-                      </span>
-                    </div>
-                  </button>
+                    <button
+                      onClick={() => setActiveDoc(d)}
+                      className="flex-1 min-w-0 text-left px-2 py-3"
+                    >
+                      <div className="text-sm font-medium truncate">
+                        {d.file_name}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2">
+                        <StatusPill status={d.status} />
+                        <span className="text-[10px] text-muted-foreground">
+                          {timeAgo(d.created_at)}
+                        </span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void deleteDocument(d);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all"
+                      aria-label="Delete document"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
