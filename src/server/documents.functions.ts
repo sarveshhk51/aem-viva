@@ -8,6 +8,32 @@ import {
   analyzeSnapshot,
 } from "./ai.server";
 
+/**
+ * Hide internal database/library messages from clients while still logging
+ * the real error server-side for debugging. Pass a stable user-facing message.
+ */
+function safeFail(scope: string, err: unknown, userMessage: string): never {
+  console.error(`[${scope}]`, err);
+  throw new Error(userMessage);
+}
+
+/** Verify the caller has the faculty (or admin) role. */
+async function requireFacultyRole(
+  supabase: ReturnType<typeof supabaseAdmin extends infer T ? T : never> extends never ? unknown : unknown,
+  userId: string,
+): Promise<void> {
+  const { data, error } = await supabaseAdmin
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", userId);
+  if (error) safeFail("requireFacultyRole", error, "Authorization check failed");
+  const roles = (data ?? []).map((r: { role: string }) => r.role);
+  if (!roles.includes("faculty") && !roles.includes("admin")) {
+    throw new Error("Faculty role required");
+  }
+}
+
+
 const ALLOWED_MIME = new Set([
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
