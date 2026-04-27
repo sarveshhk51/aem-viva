@@ -14,11 +14,17 @@ export interface ParsedDocument {
 
 const MAX_PAGES = 200;
 
-/** Normalize whitespace, drop control chars, collapse runs of blanks. */
+/** Normalize whitespace, drop control chars, strip injection vectors. */
 function normalize(text: string): string {
   return text
     // strip control chars except \n/\t
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, " ")
+    // remove embedded <script>...</script> blocks (defense-in-depth, even though
+    // we never render this as HTML — keeps the LLM prompt clean too)
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    // strip remaining HTML tags
+    .replace(/<\/?[a-zA-Z][^>]*>/g, " ")
     // smart quotes / dashes → ascii (helps the LLM)
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
