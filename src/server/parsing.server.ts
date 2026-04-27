@@ -1,8 +1,10 @@
 // Server-only document parsing for PDF / PPTX / DOCX.
-// Runs inside the Worker SSR runtime (no native deps, no pdfjs).
+// Runs inside the Worker SSR runtime (no native deps).
+// Files are processed in-memory only — never persisted to disk or storage.
 
 import JSZip from "jszip";
 import mammoth from "mammoth";
+import { extractText, getDocumentProxy } from "unpdf";
 
 export interface ParsedDocument {
   text: string;
@@ -10,21 +12,57 @@ export interface ParsedDocument {
   pages: { index: number; text: string }[];
 }
 
-const MAX_PAGES = 50;
+const MAX_PAGES = 200;
+
+/** Normalize whitespace, drop control chars, collapse runs of blanks. */
+function normalize(text: string): string {
+  return text
+    // strip control chars except \n/\t
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, " ")
+    // smart quotes / dashes → ascii (helps the LLM)
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
+    // collapse whitespace
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 
 /**
- * Lightweight PDF text extractor that works in Cloudflare Workers.
- * Decompresses FlateDecode streams and extracts text from BT/ET blocks.
- * Handles most digitally-generated PDFs; scanned PDFs (image-only) won't yield text.
+ * PDF text extractor using unpdf (pure-JS pdfjs build for Workers).
+ * Falls back to a naive regex-based extractor for malformed PDFs.
  */
 export async function parsePdf(buffer: ArrayBuffer): Promise<ParsedDocument> {
+  try {
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
+    const totalPages = Math.min(pdf.numPages ?? 0, MAX_PAGES);
+    const { text } = await extractText(pdf, { mergePages: false });
+    const arr = Array.isArray(text) ? text : [String(text ?? "")];
+    const pages = arr.slice(0, totalPages).map((t, i) => ({
+      index: i + 1,
+      text: normalize(String(t ?? "")),
+    }));
+    const merged = pages
+      .filter((p) => p.text.length > 0)
+      .map((p) => `[Page ${p.index}] ${p.text}`)
+      .join("\n\n");
+    if (merged.length > 0) {
+      return { text: merged, pageCount: pages.length || 1, pages };
+    }
+  } catch {
+    // fall through to legacy extractor
+  }
+  return parsePdfLegacy(buffer);
+}
+
+/** Last-resort PDF extractor for streams unpdf can't handle. */
+async function parsePdfLegacy(buffer: ArrayBuffer): Promise<ParsedDocument> {
   const bytes = new Uint8Array(buffer);
   const pages: { index: number; text: string }[] = [];
-
-  // Find all stream...endstream blocks
   const streams = extractStreams(bytes);
   let pageIndex = 0;
-
   for (const stream of streams) {
     if (pageIndex >= MAX_PAGES) break;
     let data = stream.data;
@@ -38,17 +76,15 @@ export async function parsePdf(buffer: ArrayBuffer): Promise<ParsedDocument> {
     const text = extractTextFromContentStream(data);
     if (text.trim().length > 0) {
       pageIndex++;
-      pages.push({ index: pageIndex, text });
+      pages.push({ index: pageIndex, text: normalize(text) });
     }
   }
-
   if (pages.length === 0) {
     pages.push({
       index: 1,
       text: "(No extractable text found. The PDF may be scanned/image-based.)",
     });
   }
-
   return {
     text: pages.map((p) => `[Page ${p.index}] ${p.text}`).join("\n\n"),
     pageCount: pages.length,
@@ -92,9 +128,13 @@ function bytesToLatin1(bytes: Uint8Array): string {
 }
 
 async function inflate(data: Uint8Array): Promise<Uint8Array> {
-  // Use the platform DecompressionStream (available in Workers).
-  const ds = new (globalThis as any).DecompressionStream("deflate");
-  const ab = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+  const ds = new (globalThis as unknown as {
+    DecompressionStream: new (fmt: string) => TransformStream<Uint8Array, Uint8Array>;
+  }).DecompressionStream("deflate");
+  const ab = data.buffer.slice(
+    data.byteOffset,
+    data.byteOffset + data.byteLength
+  ) as ArrayBuffer;
   const stream = new Response(ab).body!.pipeThrough(ds);
   const buf = await new Response(stream).arrayBuffer();
   return new Uint8Array(buf);
@@ -103,7 +143,6 @@ async function inflate(data: Uint8Array): Promise<Uint8Array> {
 function extractTextFromContentStream(data: Uint8Array): string {
   const s = bytesToLatin1(data);
   const out: string[] = [];
-  // Match (text) Tj  and  [(a)(b)] TJ
   const reTj = /\(((?:\\.|[^\\()])*)\)\s*Tj/g;
   const reTJ = /\[((?:\\.|[^\]])*)\]\s*TJ/g;
   let m: RegExpExecArray | null;
@@ -149,10 +188,8 @@ export async function parsePptx(buffer: ArrayBuffer): Promise<ParsedDocument> {
     const matches = Array.from(xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g));
     const text = matches
       .map((m) => decodeXmlEntities(m[1]))
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    pages.push({ index: i + 1, text });
+      .join(" ");
+    pages.push({ index: i + 1, text: normalize(text) });
   }
 
   return {
@@ -176,8 +213,7 @@ export async function parseDocx(buffer: ArrayBuffer): Promise<ParsedDocument> {
   const result = await mammoth.extractRawText({
     arrayBuffer: buffer,
   } as { arrayBuffer: ArrayBuffer });
-  const text = (result.value ?? "").replace(/\s+\n/g, "\n").trim();
-  // Approximate page count: ~3000 chars per page
+  const text = normalize(result.value ?? "");
   const pageCount = Math.max(1, Math.ceil(text.length / 3000));
   return {
     text: text || "(No extractable text in this DOCX.)",
@@ -202,10 +238,20 @@ export async function parseDocument(
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
     lower.endsWith(".docx");
 
+  // Legacy formats — explicit, friendly rejection.
+  if (lower.endsWith(".ppt") && !isPptx) {
+    throw new Error(
+      "Legacy .ppt is not supported. Please re-save as .pptx and upload again."
+    );
+  }
+  if (lower.endsWith(".doc") && !isDocx) {
+    throw new Error(
+      "Legacy .doc is not supported. Please re-save as .docx and upload again."
+    );
+  }
+
   if (isPdf) return parsePdf(buffer);
   if (isPptx) return parsePptx(buffer);
   if (isDocx) return parseDocx(buffer);
-  throw new Error(
-    "Unsupported file type. Upload PDF, PPTX, or DOCX (legacy .ppt and .doc are not supported)."
-  );
+  throw new Error("Unsupported file type. Upload PDF, PPTX, or DOCX.");
 }

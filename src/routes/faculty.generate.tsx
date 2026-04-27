@@ -26,6 +26,7 @@ import {
   parseDocumentFn,
   generateQuestionsFn,
 } from "@/server/documents.functions";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 export const Route = createFileRoute("/faculty/generate")({
   component: GeneratePage,
@@ -82,11 +83,20 @@ function GeneratePage() {
   const [activeDoc, setActiveDoc] = useState<SourceDoc | null>(null);
   const [questions, setQuestions] = useState<QuestionRow[]>([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    current: number;
+    total: number;
+    fileName: string;
+    phase: "reading" | "extracting" | "saving";
+  } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [editText, setEditText] = useState("");
   const [filterTopic, setFilterTopic] = useState<string>("all");
   const [filterDiff, setFilterDiff] = useState<string>("all");
+
+  // Confirm dialogs (replace native confirm())
+  const [confirmDeleteDocId, setConfirmDeleteDocId] = useState<string | null>(null);
+  const [confirmDeleteQId, setConfirmDeleteQId] = useState<string | null>(null);
 
   // Publish form
   const [showPublish, setShowPublish] = useState(false);
@@ -176,97 +186,115 @@ function GeneratePage() {
     };
   }, [activeDoc]);
 
-  // Upload + parse, with one automatic retry on transient failure
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f || !user || !classroomId) return;
-    if (f.size === 0) {
-      toast.error("File is empty.");
+  // Read a File as base64 (no data URL prefix). Uses FileReader so we don't
+  // block the main thread loading huge files into a string manually.
+  const fileToBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onerror = () => reject(new Error("Failed to read file"));
+      r.onload = () => {
+        const result = String(r.result ?? "");
+        const idx = result.indexOf(",");
+        resolve(idx >= 0 ? result.slice(idx + 1) : result);
+      };
+      r.readAsDataURL(file);
+    });
+
+  // Stream-style upload: send bytes directly to the server function which
+  // parses in-memory and never persists the original file.
+  const processFile = async (
+    file: File,
+    index: number,
+    total: number,
+  ): Promise<void> => {
+    if (!user || !classroomId) return;
+    if (file.size === 0) {
+      toast.error(`${file.name}: file is empty.`);
       return;
     }
-    if (f.size > MAX_SIZE_MB * 1024 * 1024) {
-      toast.error(`File too large (max ${MAX_SIZE_MB}MB).`);
+    if (file.size > MAX_SIZE_MB * 1024 * 1024) {
+      toast.error(`${file.name}: file too large (max ${MAX_SIZE_MB}MB).`);
       return;
     }
-    const lower = f.name.toLowerCase();
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith(".ppt") && !lower.endsWith(".pptx")) {
+      toast.error(`${file.name}: legacy .ppt unsupported — re-save as .pptx.`);
+      return;
+    }
+    if (lower.endsWith(".doc") && !lower.endsWith(".docx")) {
+      toast.error(`${file.name}: legacy .doc unsupported — re-save as .docx.`);
+      return;
+    }
     if (
       !lower.endsWith(".pdf") &&
       !lower.endsWith(".pptx") &&
       !lower.endsWith(".docx")
     ) {
-      toast.error("Please upload a PDF, PPTX, or DOCX file.");
+      toast.error(`${file.name}: please upload a PDF, PPTX, or DOCX file.`);
       return;
     }
-    setUploading(true);
-    let createdRow: SourceDoc | null = null;
+
+    setUploadProgress({ current: index, total, fileName: file.name, phase: "reading" });
+    let fileBase64: string;
     try {
-      const safeName = f.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const path = `${user.id}/${classroomId}/${Date.now()}-${safeName}`;
-      const { error: upErr } = await supabase.storage
-        .from("source-docs")
-        .upload(path, f, {
-          contentType: f.type || "application/octet-stream",
-          upsert: false,
-        });
-      if (upErr) throw new Error(`Upload failed: ${upErr.message}`);
+      fileBase64 = await fileToBase64(file);
+    } catch {
+      toast.error(`${file.name}: could not read file.`);
+      return;
+    }
 
-      const { data: row, error: insErr } = await supabase
-        .from("source_documents")
-        .insert({
-          classroom_id: classroomId,
-          uploader_id: user.id,
-          file_name: f.name,
-          mime_type: f.type || null,
-          storage_path: path,
-          status: "uploaded",
-        })
-        .select(
-          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
-        )
-        .single();
-      if (insErr || !row) throw new Error(insErr?.message ?? "Insert failed");
-
-      createdRow = row as SourceDoc;
-      setDocs((d) => [createdRow!, ...d]);
-      setActiveDoc(createdRow);
-      toast.success("Uploaded. Parsing…");
-
-      // Parse server-side, with one retry on transient errors
-      let result = await parseDocumentFn({
-        data: { documentId: createdRow.id },
-      }).catch((err) => ({
+    setUploadProgress({ current: index, total, fileName: file.name, phase: "extracting" });
+    const args = {
+      classroomId,
+      fileName: file.name,
+      mimeType: file.type || null,
+      fileBase64,
+      sizeBytes: file.size,
+    };
+    let result = await parseDocumentFn({ data: args }).catch((err) => ({
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Parse error",
+    }));
+    if (!result.ok) {
+      // single retry on transient failure
+      await new Promise((r) => setTimeout(r, 600));
+      result = await parseDocumentFn({ data: args }).catch((err) => ({
         ok: false as const,
         error: err instanceof Error ? err.message : "Parse error",
       }));
-      if (!result.ok) {
-        await new Promise((r) => setTimeout(r, 800));
-        result = await parseDocumentFn({
-          data: { documentId: createdRow.id },
-        }).catch((err) => ({
-          ok: false as const,
-          error: err instanceof Error ? err.message : "Parse error",
-        }));
-      }
+    }
 
-      if (!result.ok) {
-        toast.error(`Parse failed: ${result.error}`);
-      } else {
-        toast.success(`Parsed ${result.pageCount} page(s).`);
+    setUploadProgress({ current: index, total, fileName: file.name, phase: "saving" });
+    if (!result.ok) {
+      toast.error(`${file.name}: ${result.error}`);
+      return;
+    }
+    toast.success(`${file.name}: extracted ${result.text.length.toLocaleString()} chars from ${result.pageCount} page(s).`);
+  };
+
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || !user || !classroomId) return;
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        await processFile(files[i], i + 1, files.length);
       }
       await reloadDocs(classroomId);
-      const { data: refreshed } = await supabase
+      // Auto-open the most recent parsed doc
+      const { data: latest } = await supabase
         .from("source_documents")
         .select(
-          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
+          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at",
         )
-        .eq("id", createdRow.id)
+        .eq("classroom_id", classroomId)
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
-      if (refreshed) setActiveDoc(refreshed as SourceDoc);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed");
+      if (latest) setActiveDoc(latest as SourceDoc);
     } finally {
-      setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -348,8 +376,7 @@ function GeneratePage() {
     }
   };
 
-  const deleteQuestion = async (id: string) => {
-    if (!confirm("Delete this question? This can't be undone.")) return;
+  const performDeleteQuestion = async (id: string) => {
     const { error } = await supabase.from("questions").delete().eq("id", id);
     if (error) {
       toast.error(error.message);
@@ -364,16 +391,17 @@ function GeneratePage() {
     }
   };
 
-  const deleteDocument = async (doc: SourceDoc) => {
-    if (!confirm(`Delete "${doc.file_name}" and all its questions?`)) return;
-    // Storage cleanup is best-effort; questions cascade by ON DELETE? They don't — clear FK first.
+  const performDeleteDocument = async (doc: SourceDoc) => {
+    // Questions reference the doc (no cascade) — clear them first.
     await supabase.from("questions").delete().eq("source_document_id", doc.id);
-    const { error } = await supabase.from("source_documents").delete().eq("id", doc.id);
+    const { error } = await supabase
+      .from("source_documents")
+      .delete()
+      .eq("id", doc.id);
     if (error) {
       toast.error(error.message);
       return;
     }
-    await supabase.storage.from("source-docs").remove([doc.id]).catch(() => undefined);
     setDocs((d) => d.filter((x) => x.id !== doc.id));
     if (activeDoc?.id === doc.id) setActiveDoc(null);
     toast.success("Document deleted.");
@@ -497,12 +525,15 @@ function GeneratePage() {
           <label className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 cursor-pointer">
             <input
               type="file"
+              multiple
               className="hidden"
               accept={ACCEPT}
               onChange={onFile}
-              disabled={uploading || !classroomId}
+              disabled={!!uploadProgress || !classroomId}
             />
-            {uploading ? "Uploading…" : "+ Upload PDF/PPTX"}
+            {uploadProgress
+              ? `Processing ${uploadProgress.current}/${uploadProgress.total}…`
+              : "+ Upload PDF / PPTX / DOCX"}
           </label>
         </div>
       </header>
@@ -552,7 +583,7 @@ function GeneratePage() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void deleteDocument(d);
+                        setConfirmDeleteDocId(d.id);
                       }}
                       className="opacity-0 group-hover:opacity-100 h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all"
                       aria-label="Delete document"
@@ -709,7 +740,7 @@ function GeneratePage() {
                                 updateQuestion(q.id, patch)
                               }
                               onSave={() => saveQuestion(q)}
-                              onDelete={() => deleteQuestion(q.id)}
+                              onDelete={() => setConfirmDeleteQId(q.id)}
                             />
                           ))}
                         </div>
@@ -868,6 +899,65 @@ function GeneratePage() {
                 </button>
               </div>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Confirm: delete document */}
+      <ConfirmDialog
+        open={!!confirmDeleteDocId}
+        title="Delete this document?"
+        description="The extracted text and all generated questions will be permanently removed."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmDeleteDocId(null)}
+        onConfirm={() => {
+          const id = confirmDeleteDocId;
+          setConfirmDeleteDocId(null);
+          const doc = docs.find((x) => x.id === id);
+          if (doc) void performDeleteDocument(doc);
+        }}
+      />
+
+      {/* Confirm: delete question */}
+      <ConfirmDialog
+        open={!!confirmDeleteQId}
+        title="Delete this question?"
+        description="This can't be undone."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmDeleteQId(null)}
+        onConfirm={() => {
+          const id = confirmDeleteQId;
+          setConfirmDeleteQId(null);
+          if (id) void performDeleteQuestion(id);
+        }}
+      />
+
+      {/* Upload / extracting overlay */}
+      <AnimatePresence>
+        {uploadProgress && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="fixed bottom-6 right-6 z-40 rounded-2xl bg-background border border-border shadow-elevated p-4 w-80"
+          >
+            <div className="flex items-center gap-3">
+              <span className="inline-block h-5 w-5 rounded-full border-2 border-foreground/20 border-t-foreground animate-spin" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium truncate">
+                  {uploadProgress.fileName}
+                </div>
+                <div className="text-xs text-muted-foreground capitalize">
+                  {uploadProgress.phase === "reading" && "Reading file…"}
+                  {uploadProgress.phase === "extracting" && "Extracting text…"}
+                  {uploadProgress.phase === "saving" && "Saving extracted text…"}
+                  {" · "}
+                  {uploadProgress.current}/{uploadProgress.total}
+                </div>
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

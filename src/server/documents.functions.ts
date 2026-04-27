@@ -8,22 +8,188 @@ import {
   analyzeSnapshot,
 } from "./ai.server";
 
-/** Parse an uploaded source document and store extracted text. */
+const ALLOWED_MIME = new Set([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/octet-stream", // some browsers send this for pptx/docx
+  "",
+]);
+const MAX_BYTES = 30 * 1024 * 1024; // 30 MB hard cap server-side
+
+function base64ToBytes(b64: string): Uint8Array {
+  // strip optional data URL prefix
+  const clean = b64.includes(",") ? b64.split(",", 2)[1] : b64;
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Stream-style document parsing. The browser sends the file bytes (base64) directly
+ * to this server function. We parse in memory, persist ONLY the extracted text,
+ * and never write the original file to storage or disk.
+ */
 export const parseDocumentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { documentId: string }) => {
-    if (!d?.documentId) throw new Error("documentId is required");
-    return d;
-  })
+  .inputValidator(
+    (d: {
+      classroomId: string;
+      fileName: string;
+      mimeType?: string | null;
+      fileBase64: string;
+      sizeBytes?: number;
+    }) => {
+      if (!d?.classroomId) throw new Error("classroomId is required");
+      if (!d?.fileName) throw new Error("fileName is required");
+      if (!d?.fileBase64) throw new Error("fileBase64 is required");
+      if (d.sizeBytes && d.sizeBytes > MAX_BYTES)
+        throw new Error("File exceeds 30 MB limit");
+      const mt = d.mimeType ?? "";
+      if (!ALLOWED_MIME.has(mt)) {
+        const lower = d.fileName.toLowerCase();
+        if (
+          !lower.endsWith(".pdf") &&
+          !lower.endsWith(".pptx") &&
+          !lower.endsWith(".docx")
+        ) {
+          throw new Error("Unsupported file type. Upload PDF, PPTX, or DOCX.");
+        }
+      }
+      return {
+        classroomId: d.classroomId,
+        fileName: d.fileName.slice(0, 255),
+        mimeType: mt,
+        fileBase64: d.fileBase64,
+      };
+    }
+  )
   .handler(async ({ data, context }) => {
+    const t0 = Date.now();
     const { supabase, userId } = context;
+
+    // Authorization: caller must own the classroom.
+    const { data: cls, error: clsErr } = await supabase
+      .from("classrooms")
+      .select("id")
+      .eq("id", data.classroomId)
+      .maybeSingle();
+    if (clsErr) throw new Error(clsErr.message);
+    if (!cls) throw new Error("Classroom not found or access denied");
+
+    // Decode in-memory only. Never touch storage.
+    let bytes: Uint8Array;
+    try {
+      bytes = base64ToBytes(data.fileBase64);
+    } catch {
+      throw new Error("Invalid file payload");
+    }
+    if (bytes.byteLength === 0) throw new Error("File is empty");
+    if (bytes.byteLength > MAX_BYTES) throw new Error("File exceeds 30 MB limit");
+
+    // Insert a tracking row with no storage_path. (Column is NOT NULL in the
+    // schema, so we set it to "memory://<id>" purely as a marker.)
+    const { data: row, error: insErr } = await supabaseAdmin
+      .from("source_documents")
+      .insert({
+        classroom_id: data.classroomId,
+        uploader_id: userId,
+        file_name: data.fileName,
+        mime_type: data.mimeType || null,
+        storage_path: "memory://pending",
+        status: "parsing",
+      })
+      .select("id")
+      .single();
+    if (insErr || !row) throw new Error(insErr?.message ?? "DB insert failed");
+    const documentId = row.id;
+
+    try {
+      const buf = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength
+      ) as ArrayBuffer;
+      const parsed = await parseDocument(buf, data.mimeType, data.fileName);
+      const elapsed = Date.now() - t0;
+
+      console.log(
+        `[parseDocument] ${data.fileName} (${data.mimeType || "?"}) ` +
+          `→ ${parsed.text.length} chars / ${parsed.pageCount}p in ${elapsed}ms`
+      );
+
+      // Validation: enough usable text?
+      if (parsed.text.replace(/\s+/g, " ").trim().length < 200) {
+        await supabaseAdmin
+          .from("source_documents")
+          .update({
+            status: "failed",
+            error_message:
+              "Unable to extract enough text. Please upload a valid document.",
+          })
+          .eq("id", documentId);
+        return {
+          ok: false as const,
+          documentId,
+          error:
+            "Unable to extract enough text. Please upload a valid document.",
+        };
+      }
+
+      await supabaseAdmin
+        .from("source_documents")
+        .update({
+          status: "parsed",
+          parsed_text: parsed.text,
+          error_message: null,
+          // We never store the file. Make the marker explicit.
+          storage_path: `memory://${documentId}`,
+        })
+        .eq("id", documentId);
+
+      // Best-effort: ensure no stray bytes ever ended up in storage.
+      void supabaseAdmin.storage
+        .from("source-docs")
+        .remove([`memory://${documentId}`])
+        .catch(() => undefined);
+
+      return {
+        ok: true as const,
+        documentId,
+        text: parsed.text,
+        pageCount: parsed.pageCount,
+        pages: parsed.pages,
+        elapsedMs: elapsed,
+      };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Parsing failed";
+      await supabaseAdmin
+        .from("source_documents")
+        .update({ status: "failed", error_message: msg })
+        .eq("id", documentId);
+      return { ok: false as const, documentId, error: msg };
+    }
+  });
+
+/** Re-run parsing on an existing document — accepts the file bytes again. */
+export const reparseDocumentFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    (d: { documentId: string; fileBase64: string; mimeType?: string | null; fileName?: string }) => {
+      if (!d?.documentId) throw new Error("documentId is required");
+      if (!d?.fileBase64) throw new Error("fileBase64 is required");
+      return d;
+    }
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
     const { data: doc, error } = await supabase
       .from("source_documents")
-      .select("id,classroom_id,storage_path,mime_type,file_name,status")
+      .select("id,file_name,mime_type")
       .eq("id", data.documentId)
       .maybeSingle();
     if (error) throw new Error(error.message);
-    if (!doc) throw new Error("Document not found or access denied");
+    if (!doc) throw new Error("Document not found");
 
     await supabaseAdmin
       .from("source_documents")
@@ -31,25 +197,33 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
       .eq("id", doc.id);
 
     try {
-      const { data: file, error: dlErr } = await supabaseAdmin.storage
-        .from("source-docs")
-        .download(doc.storage_path);
-      if (dlErr || !file) throw new Error(dlErr?.message ?? "Download failed");
-
-      const buf = await file.arrayBuffer();
-      const parsed = await parseDocument(buf, doc.mime_type ?? "", doc.file_name);
-
+      const bytes = base64ToBytes(data.fileBase64);
+      const buf = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength
+      ) as ArrayBuffer;
+      const parsed = await parseDocument(
+        buf,
+        data.mimeType ?? doc.mime_type ?? "",
+        data.fileName ?? doc.file_name
+      );
+      if (parsed.text.replace(/\s+/g, " ").trim().length < 200) {
+        const msg = "Unable to extract enough text. Please upload a valid document.";
+        await supabaseAdmin
+          .from("source_documents")
+          .update({ status: "failed", error_message: msg })
+          .eq("id", doc.id);
+        return { ok: false as const, error: msg };
+      }
       await supabaseAdmin
         .from("source_documents")
         .update({ status: "parsed", parsed_text: parsed.text, error_message: null })
         .eq("id", doc.id);
-
       return {
         ok: true as const,
         documentId: doc.id,
         text: parsed.text,
         pageCount: parsed.pageCount,
-        pages: parsed.pages,
       };
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Parsing failed";
@@ -57,7 +231,7 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
         .from("source_documents")
         .update({ status: "failed", error_message: msg })
         .eq("id", doc.id);
-      return { ok: false as const, documentId: doc.id, error: msg, userId };
+      return { ok: false as const, error: msg };
     }
   });
 
