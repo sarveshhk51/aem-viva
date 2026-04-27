@@ -343,7 +343,7 @@ function GeneratePage() {
         const { data } = await supabase
           .from("questions")
           .select(QUESTION_COLS)
-          .eq("source_document_id", activeDoc.id)
+          .eq("source_document_id", targetDoc.id)
           .order("display_order", { ascending: true })
           .order("created_at", { ascending: true });
         const rows = ((data ?? []) as unknown[]).map((r) => {
