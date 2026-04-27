@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Logo } from "./Logo";
+import { BrandLogo } from "./BrandLogo";
 import { supabase } from "@/integrations/supabase/client";
 
 interface AuthFormProps {
@@ -121,7 +121,7 @@ export function AuthForm({ role }: AuthFormProps) {
 
       <div className="relative w-full max-w-[420px]">
         <div className="flex justify-center mb-8">
-          <Logo />
+          <BrandLogo size="lg" />
         </div>
 
         <motion.div
