@@ -251,22 +251,33 @@ function GeneratePage() {
       fileBase64,
       sizeBytes: file.size,
     };
+    const extractError = (err: unknown): string => {
+      if (!err) return "Parsing failed. Please try a different file.";
+      if (err instanceof Error) return err.message || "Parsing failed.";
+      if (typeof err === "string") return err;
+      if (typeof err === "object") {
+        const o = err as { message?: unknown; error?: unknown };
+        if (typeof o.message === "string" && o.message) return o.message;
+        if (typeof o.error === "string" && o.error) return o.error;
+      }
+      return "Parsing failed. Please try a different file.";
+    };
     let result = await parseDocumentFn({ data: args }).catch((err) => ({
       ok: false as const,
-      error: err instanceof Error ? err.message : "Parse error",
+      error: extractError(err),
     }));
     if (!result.ok) {
       // single retry on transient failure
       await new Promise((r) => setTimeout(r, 600));
       result = await parseDocumentFn({ data: args }).catch((err) => ({
         ok: false as const,
-        error: err instanceof Error ? err.message : "Parse error",
+        error: extractError(err),
       }));
     }
 
     setUploadProgress({ current: index, total, fileName: file.name, phase: "saving" });
     if (!result.ok) {
-      toast.error(`${file.name}: ${result.error}`);
+      toast.error(`${file.name}: ${result.error || "Parsing failed."}`);
       return;
     }
     toast.success(`${file.name}: extracted ${result.text.length.toLocaleString()} chars from ${result.pageCount} page(s).`);
