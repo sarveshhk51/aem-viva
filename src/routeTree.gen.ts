@@ -19,6 +19,7 @@ import { Route as LoginStudentRouteImport } from './routes/login.student'
 import { Route as LoginFacultyRouteImport } from './routes/login.faculty'
 import { Route as FacultyResultsRouteImport } from './routes/faculty.results'
 import { Route as FacultyMonitorRouteImport } from './routes/faculty.monitor'
+import { Route as FacultyLiveRouteImport } from './routes/faculty.live'
 import { Route as FacultyGenerateRouteImport } from './routes/faculty.generate'
 
 const StudentRoute = StudentRouteImport.update({
@@ -71,6 +72,11 @@ const FacultyMonitorRoute = FacultyMonitorRouteImport.update({
   path: '/monitor',
   getParentRoute: () => FacultyRoute,
 } as any)
+const FacultyLiveRoute = FacultyLiveRouteImport.update({
+  id: '/live',
+  path: '/live',
+  getParentRoute: () => FacultyRoute,
+} as any)
 const FacultyGenerateRoute = FacultyGenerateRouteImport.update({
   id: '/generate',
   path: '/generate',
@@ -82,6 +88,7 @@ export interface FileRoutesByFullPath {
   '/faculty': typeof FacultyRouteWithChildren
   '/student': typeof StudentRouteWithChildren
   '/faculty/generate': typeof FacultyGenerateRoute
+  '/faculty/live': typeof FacultyLiveRoute
   '/faculty/monitor': typeof FacultyMonitorRoute
   '/faculty/results': typeof FacultyResultsRoute
   '/login/faculty': typeof LoginFacultyRoute
@@ -93,6 +100,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/faculty/generate': typeof FacultyGenerateRoute
+  '/faculty/live': typeof FacultyLiveRoute
   '/faculty/monitor': typeof FacultyMonitorRoute
   '/faculty/results': typeof FacultyResultsRoute
   '/login/faculty': typeof LoginFacultyRoute
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   '/faculty': typeof FacultyRouteWithChildren
   '/student': typeof StudentRouteWithChildren
   '/faculty/generate': typeof FacultyGenerateRoute
+  '/faculty/live': typeof FacultyLiveRoute
   '/faculty/monitor': typeof FacultyMonitorRoute
   '/faculty/results': typeof FacultyResultsRoute
   '/login/faculty': typeof LoginFacultyRoute
@@ -122,6 +131,7 @@ export interface FileRouteTypes {
     | '/faculty'
     | '/student'
     | '/faculty/generate'
+    | '/faculty/live'
     | '/faculty/monitor'
     | '/faculty/results'
     | '/login/faculty'
@@ -133,6 +143,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/faculty/generate'
+    | '/faculty/live'
     | '/faculty/monitor'
     | '/faculty/results'
     | '/login/faculty'
@@ -146,6 +157,7 @@ export interface FileRouteTypes {
     | '/faculty'
     | '/student'
     | '/faculty/generate'
+    | '/faculty/live'
     | '/faculty/monitor'
     | '/faculty/results'
     | '/login/faculty'
@@ -235,6 +247,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FacultyMonitorRouteImport
       parentRoute: typeof FacultyRoute
     }
+    '/faculty/live': {
+      id: '/faculty/live'
+      path: '/live'
+      fullPath: '/faculty/live'
+      preLoaderRoute: typeof FacultyLiveRouteImport
+      parentRoute: typeof FacultyRoute
+    }
     '/faculty/generate': {
       id: '/faculty/generate'
       path: '/generate'
@@ -247,6 +266,7 @@ declare module '@tanstack/react-router' {
 
 interface FacultyRouteChildren {
   FacultyGenerateRoute: typeof FacultyGenerateRoute
+  FacultyLiveRoute: typeof FacultyLiveRoute
   FacultyMonitorRoute: typeof FacultyMonitorRoute
   FacultyResultsRoute: typeof FacultyResultsRoute
   FacultyIndexRoute: typeof FacultyIndexRoute
@@ -254,6 +274,7 @@ interface FacultyRouteChildren {
 
 const FacultyRouteChildren: FacultyRouteChildren = {
   FacultyGenerateRoute: FacultyGenerateRoute,
+  FacultyLiveRoute: FacultyLiveRoute,
   FacultyMonitorRoute: FacultyMonitorRoute,
   FacultyResultsRoute: FacultyResultsRoute,
   FacultyIndexRoute: FacultyIndexRoute,
