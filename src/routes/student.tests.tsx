@@ -14,6 +14,10 @@ import {
   MULTI_PERSON_STRIKE_LIMIT,
   type ProctorEvent,
 } from "@/lib/proctor";
+import {
+  DEFAULT_PROCTOR_CONFIG,
+  type ProctorConfig,
+} from "@/lib/proctor-config";
 
 export const Route = createFileRoute("/student/tests")({
   component: TestPage,
@@ -49,6 +53,7 @@ interface ActiveAttempt {
   duration_minutes: number;
   title: string;
   questions: AttemptQuestion[];
+  proctorConfig: ProctorConfig;
 }
 
 type ViolationType = "tab_switch" | "blur" | "fullscreen_exit" | "other";
@@ -118,6 +123,7 @@ function TestPage() {
   const [phoneStrikes, setPhoneStrikes] = useState(0);
   const [multiStrikes, setMultiStrikes] = useState(0);
   const [proctorAlert, setProctorAlert] = useState<string | null>(null);
+  const [connState, setConnState] = useState<"online" | "offline" | "reconnecting">("online");
 
   const attemptRef = useRef<ActiveAttempt | null>(null);
   const submittedRef = useRef(false);
