@@ -254,6 +254,42 @@ export type Database = {
         }
         Relationships: []
       }
+      notifications: {
+        Row: {
+          body: string | null
+          created_at: string
+          id: string
+          kind: string
+          link: string | null
+          metadata: Json | null
+          read_at: string | null
+          title: string
+          user_id: string
+        }
+        Insert: {
+          body?: string | null
+          created_at?: string
+          id?: string
+          kind: string
+          link?: string | null
+          metadata?: Json | null
+          read_at?: string | null
+          title: string
+          user_id: string
+        }
+        Update: {
+          body?: string | null
+          created_at?: string
+          id?: string
+          kind?: string
+          link?: string | null
+          metadata?: Json | null
+          read_at?: string | null
+          title?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       proctor_events: {
         Row: {
           attempt_id: string
@@ -329,6 +365,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           difficulty: Database["public"]["Enums"]["question_difficulty"]
+          display_order: number
           id: string
           max_marks: number
           model_answer: string | null
@@ -345,6 +382,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           difficulty?: Database["public"]["Enums"]["question_difficulty"]
+          display_order?: number
           id?: string
           max_marks?: number
           model_answer?: string | null
@@ -361,6 +399,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           difficulty?: Database["public"]["Enums"]["question_difficulty"]
+          display_order?: number
           id?: string
           max_marks?: number
           model_answer?: string | null
@@ -673,6 +712,17 @@ export type Database = {
       }
       join_classroom_by_code: { Args: { _code: string }; Returns: string }
       join_test_queue: { Args: { _test_id: string }; Returns: number }
+      notify_classroom_students: {
+        Args: {
+          _body: string
+          _classroom_id: string
+          _kind: string
+          _link: string
+          _metadata?: Json
+          _title: string
+        }
+        Returns: number
+      }
       release_active_slot: { Args: { _test_id: string }; Returns: undefined }
       request_resume: {
         Args: { _attempt_id: string; _reason: string }

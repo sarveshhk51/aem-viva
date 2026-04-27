@@ -2,6 +2,24 @@ import { createFileRoute } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { Trash2, GripVertical } from "lucide-react";
+import {
+  DndContext,
+  PointerSensor,
+  KeyboardSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import {
@@ -46,11 +64,15 @@ interface QuestionRow {
   correct_option_index: number | null;
   model_answer: string | null;
   max_marks: number;
+  display_order: number;
 }
 
 const ACCEPT =
   ".pdf,.pptx,.docx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const MAX_SIZE_MB = 25;
+
+const QUESTION_COLS =
+  "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer,max_marks,display_order";
 
 function GeneratePage() {
   const { user } = useAuth();
@@ -128,21 +150,22 @@ function GeneratePage() {
     (async () => {
       const { data } = await supabase
         .from("questions")
-        .select(
-          "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer,max_marks"
-        )
+        .select(QUESTION_COLS)
         .eq("source_document_id", activeDoc.id)
+        .order("display_order", { ascending: true })
         .order("created_at", { ascending: true });
       if (cancelled) return;
       const rows = ((data ?? []) as unknown[]).map((r) => {
-        const row = r as Omit<QuestionRow, "options" | "max_marks"> & {
+        const row = r as Omit<QuestionRow, "options" | "max_marks" | "display_order"> & {
           options: unknown;
           max_marks: number | string | null;
+          display_order: number | string | null;
         };
         return {
           ...row,
           options: Array.isArray(row.options) ? (row.options as string[]) : null,
           max_marks: row.max_marks == null ? 10 : Number(row.max_marks),
+          display_order: row.display_order == null ? 0 : Number(row.display_order),
         } as QuestionRow;
       });
       setQuestions(rows);
@@ -270,15 +293,15 @@ function GeneratePage() {
         // reload
         const { data } = await supabase
           .from("questions")
-          .select(
-            "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer,max_marks"
-          )
+          .select(QUESTION_COLS)
           .eq("source_document_id", activeDoc.id)
+          .order("display_order", { ascending: true })
           .order("created_at", { ascending: true });
         const rows = ((data ?? []) as unknown[]).map((r) => {
-          const row = r as Omit<QuestionRow, "options" | "max_marks"> & {
+          const row = r as Omit<QuestionRow, "options" | "max_marks" | "display_order"> & {
             options: unknown;
             max_marks: number | string | null;
+            display_order: number | string | null;
           };
           return {
             ...row,
@@ -286,6 +309,7 @@ function GeneratePage() {
               ? (row.options as string[])
               : null,
             max_marks: row.max_marks == null ? 10 : Number(row.max_marks),
+            display_order: row.display_order == null ? 0 : Number(row.display_order),
           } as QuestionRow;
         });
         setQuestions(rows);
@@ -322,6 +346,7 @@ function GeneratePage() {
   };
 
   const deleteQuestion = async (id: string) => {
+    if (!confirm("Delete this question? This can't be undone.")) return;
     const { error } = await supabase.from("questions").delete().eq("id", id);
     if (error) {
       toast.error(error.message);
@@ -332,8 +357,53 @@ function GeneratePage() {
         n.delete(id);
         return n;
       });
+      toast.success("Question deleted.");
     }
   };
+
+  const deleteDocument = async (doc: SourceDoc) => {
+    if (!confirm(`Delete "${doc.file_name}" and all its questions?`)) return;
+    // Storage cleanup is best-effort; questions cascade by ON DELETE? They don't — clear FK first.
+    await supabase.from("questions").delete().eq("source_document_id", doc.id);
+    const { error } = await supabase.from("source_documents").delete().eq("id", doc.id);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    await supabase.storage.from("source-docs").remove([doc.id]).catch(() => undefined);
+    setDocs((d) => d.filter((x) => x.id !== doc.id));
+    if (activeDoc?.id === doc.id) setActiveDoc(null);
+    toast.success("Document deleted.");
+  };
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setQuestions((qs) => {
+      const oldIdx = qs.findIndex((q) => q.id === active.id);
+      const newIdx = qs.findIndex((q) => q.id === over.id);
+      if (oldIdx < 0 || newIdx < 0) return qs;
+      const next = arrayMove(qs, oldIdx, newIdx).map((q, i) => ({
+        ...q,
+        display_order: i + 1,
+      }));
+      // Persist new ordering (fire-and-forget; UI already reflects it)
+      void Promise.all(
+        next.map((q) =>
+          supabase
+            .from("questions")
+            .update({ display_order: q.display_order })
+            .eq("id", q.id),
+        ),
+      ).catch((e) => toast.error(e instanceof Error ? e.message : "Reorder failed"));
+      return next;
+    });
+  };
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const toggleSelect = (id: string) =>
     setSelectedIds((s) => {
@@ -455,23 +525,38 @@ function GeneratePage() {
             ) : (
               <div className="divide-y divide-border max-h-[60vh] overflow-y-auto">
                 {docs.map((d) => (
-                  <button
+                  <div
                     key={d.id}
-                    onClick={() => setActiveDoc(d)}
-                    className={`w-full text-left px-4 py-3 hover:bg-secondary/50 transition-colors ${
+                    className={`group flex items-center gap-1 px-2 hover:bg-secondary/50 transition-colors ${
                       activeDoc?.id === d.id ? "bg-secondary" : ""
                     }`}
                   >
-                    <div className="text-sm font-medium truncate">
-                      {d.file_name}
-                    </div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <StatusPill status={d.status} />
-                      <span className="text-[10px] text-muted-foreground">
-                        {timeAgo(d.created_at)}
-                      </span>
-                    </div>
-                  </button>
+                    <button
+                      onClick={() => setActiveDoc(d)}
+                      className="flex-1 min-w-0 text-left px-2 py-3"
+                    >
+                      <div className="text-sm font-medium truncate">
+                        {d.file_name}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2">
+                        <StatusPill status={d.status} />
+                        <span className="text-[10px] text-muted-foreground">
+                          {timeAgo(d.created_at)}
+                        </span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void deleteDocument(d);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all"
+                      aria-label="Delete document"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -601,19 +686,30 @@ function GeneratePage() {
                       </div>
                     </div>
 
-                    <div className="divide-y divide-border">
-                      {filtered.map((q) => (
-                        <QuestionEditor
-                          key={q.id}
-                          q={q}
-                          selected={selectedIds.has(q.id)}
-                          onToggleSelect={() => toggleSelect(q.id)}
-                          onChange={(patch) => updateQuestion(q.id, patch)}
-                          onSave={() => saveQuestion(q)}
-                          onDelete={() => deleteQuestion(q.id)}
-                        />
-                      ))}
-                    </div>
+                    <DndContext
+                      sensors={sensors}
+                      collisionDetection={closestCenter}
+                      onDragEnd={handleDragEnd}
+                    >
+                      <SortableContext
+                        items={filtered.map((q) => q.id)}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        <div className="divide-y divide-border">
+                          {filtered.map((q) => (
+                            <SortableQuestion
+                              key={q.id}
+                              q={q}
+                              selected={selectedIds.has(q.id)}
+                              onToggleSelect={() => toggleSelect(q.id)}
+                              onChange={(patch) => updateQuestion(q.id, patch)}
+                              onSave={() => saveQuestion(q)}
+                              onDelete={() => deleteQuestion(q.id)}
+                            />
+                          ))}
+                        </div>
+                      </SortableContext>
+                    </DndContext>
                   </div>
                 )}
               </>
