@@ -346,6 +346,7 @@ function GeneratePage() {
   };
 
   const deleteQuestion = async (id: string) => {
+    if (!confirm("Delete this question? This can't be undone.")) return;
     const { error } = await supabase.from("questions").delete().eq("id", id);
     if (error) {
       toast.error(error.message);
@@ -356,8 +357,53 @@ function GeneratePage() {
         n.delete(id);
         return n;
       });
+      toast.success("Question deleted.");
     }
   };
+
+  const deleteDocument = async (doc: SourceDoc) => {
+    if (!confirm(`Delete "${doc.file_name}" and all its questions?`)) return;
+    // Storage cleanup is best-effort; questions cascade by ON DELETE? They don't — clear FK first.
+    await supabase.from("questions").delete().eq("source_document_id", doc.id);
+    const { error } = await supabase.from("source_documents").delete().eq("id", doc.id);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    await supabase.storage.from("source-docs").remove([doc.id]).catch(() => undefined);
+    setDocs((d) => d.filter((x) => x.id !== doc.id));
+    if (activeDoc?.id === doc.id) setActiveDoc(null);
+    toast.success("Document deleted.");
+  };
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setQuestions((qs) => {
+      const oldIdx = qs.findIndex((q) => q.id === active.id);
+      const newIdx = qs.findIndex((q) => q.id === over.id);
+      if (oldIdx < 0 || newIdx < 0) return qs;
+      const next = arrayMove(qs, oldIdx, newIdx).map((q, i) => ({
+        ...q,
+        display_order: i + 1,
+      }));
+      // Persist new ordering (fire-and-forget; UI already reflects it)
+      void Promise.all(
+        next.map((q) =>
+          supabase
+            .from("questions")
+            .update({ display_order: q.display_order })
+            .eq("id", q.id),
+        ),
+      ).catch((e) => toast.error(e instanceof Error ? e.message : "Reorder failed"));
+      return next;
+    });
+  };
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const toggleSelect = (id: string) =>
     setSelectedIds((s) => {
