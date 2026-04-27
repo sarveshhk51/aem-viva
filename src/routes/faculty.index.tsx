@@ -382,7 +382,45 @@ function FacultyOverview() {
           />
           <div className="relative grid md:grid-cols-2 gap-6 items-center">
             <div>
-              <p className="text-sm text-background/60 mb-1">{activeClassroom.name}</p>
+              {renaming ? (
+                <div className="flex items-center gap-2 mb-2">
+                  <input
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void saveRename();
+                      if (e.key === "Escape") setRenaming(false);
+                    }}
+                    className="text-sm bg-background/10 border border-background/30 text-background placeholder:text-background/40 px-3 py-1.5 rounded-lg focus:outline-none focus:border-background/60"
+                  />
+                  <button
+                    onClick={saveRename}
+                    aria-label="Save name"
+                    className="h-8 w-8 rounded-lg bg-background text-foreground flex items-center justify-center hover:opacity-90"
+                  >
+                    <Check className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={() => setRenaming(false)}
+                    aria-label="Cancel rename"
+                    className="h-8 w-8 rounded-lg bg-background/15 text-background flex items-center justify-center hover:bg-background/25"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 mb-1">
+                  <p className="text-sm text-background/60">{activeClassroom.name}</p>
+                  <button
+                    onClick={startRename}
+                    aria-label="Rename classroom"
+                    className="h-6 w-6 rounded-md text-background/60 hover:text-background hover:bg-background/15 flex items-center justify-center transition-colors"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
               <p className="text-xs text-background/50 mb-3">Classroom code</p>
               <div className="font-display text-5xl md:text-6xl font-semibold tracking-tight font-mono">
                 {activeClassroom.code}
@@ -392,12 +430,32 @@ function FacultyOverview() {
                 student portal.
               </p>
             </div>
-            <div className="flex md:justify-end">
+            <div className="flex md:justify-end items-start gap-2 flex-wrap">
               <button
                 onClick={copyCode}
                 className="inline-flex items-center gap-2 text-sm font-medium px-5 py-3 rounded-xl bg-background text-foreground hover:opacity-90 transition-opacity"
               >
                 {copied ? "Copied ✓" : "Copy code"}
+              </button>
+              <button
+                onClick={toggleActive}
+                title={activeClassroom.is_active ? "Close to new joins" : "Reopen joins"}
+                className={`inline-flex items-center gap-2 text-sm font-medium px-4 py-3 rounded-xl border transition-colors ${
+                  activeClassroom.is_active
+                    ? "bg-background/10 text-background border-background/25 hover:bg-background/20"
+                    : "bg-warning/20 text-warning-foreground border-warning/40 hover:bg-warning/30"
+                }`}
+              >
+                <Power className="h-4 w-4" />
+                {activeClassroom.is_active ? "Open" : "Closed"}
+              </button>
+              <button
+                onClick={() => setConfirmDelete(true)}
+                aria-label="Delete classroom"
+                className="inline-flex items-center gap-2 text-sm font-medium px-4 py-3 rounded-xl bg-destructive/20 text-destructive-foreground border border-destructive/40 hover:bg-destructive/30 transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete
               </button>
             </div>
           </div>
