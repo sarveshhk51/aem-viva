@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Pencil, Check, X, Trash2, Power } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName, type Profile } from "@/lib/auth";
 
@@ -46,6 +47,79 @@ function FacultyOverview() {
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Apply a partial update to a classroom both locally and in DB
+  async function patchClassroom(id: string, patch: Partial<Classroom>): Promise<void> {
+    const prevList = classrooms;
+    const prevActive = activeClassroom;
+    // Optimistic local update
+    setClassrooms((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    setActiveClassroom((c) => (c && c.id === id ? { ...c, ...patch } : c));
+    const { error } = await supabase.from("classrooms").update(patch).eq("id", id);
+    if (error) {
+      // Rollback
+      setClassrooms(prevList);
+      setActiveClassroom(prevActive);
+      toast.error(error.message);
+      throw error;
+    }
+  }
+
+  const startRename = () => {
+    if (!activeClassroom) return;
+    setRenameValue(activeClassroom.name);
+    setRenaming(true);
+  };
+
+  const saveRename = async () => {
+    if (!activeClassroom) return;
+    const next = renameValue.trim();
+    if (next.length < 2) {
+      toast.error("Name must be at least 2 characters.");
+      return;
+    }
+    if (next === activeClassroom.name) {
+      setRenaming(false);
+      return;
+    }
+    try {
+      await patchClassroom(activeClassroom.id, { name: next });
+      toast.success("Classroom renamed.");
+      setRenaming(false);
+    } catch {
+      /* error already toasted */
+    }
+  };
+
+  const toggleActive = async () => {
+    if (!activeClassroom) return;
+    const next = !activeClassroom.is_active;
+    try {
+      await patchClassroom(activeClassroom.id, { is_active: next });
+      toast.success(next ? "Classroom reopened for joins." : "Classroom closed for new joins.");
+    } catch {
+      /* error already toasted */
+    }
+  };
+
+  const deleteClassroom = async () => {
+    if (!activeClassroom) return;
+    const id = activeClassroom.id;
+    const name = activeClassroom.name;
+    const { error } = await supabase.from("classrooms").delete().eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    const remaining = classrooms.filter((c) => c.id !== id);
+    setClassrooms(remaining);
+    setActiveClassroom(remaining[0] ?? null);
+    setConfirmDelete(false);
+    toast.success(`Classroom "${name}" deleted.`);
+  };
 
   // Load classrooms
   useEffect(() => {
@@ -308,7 +382,45 @@ function FacultyOverview() {
           />
           <div className="relative grid md:grid-cols-2 gap-6 items-center">
             <div>
-              <p className="text-sm text-background/60 mb-1">{activeClassroom.name}</p>
+              {renaming ? (
+                <div className="flex items-center gap-2 mb-2">
+                  <input
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void saveRename();
+                      if (e.key === "Escape") setRenaming(false);
+                    }}
+                    className="text-sm bg-background/10 border border-background/30 text-background placeholder:text-background/40 px-3 py-1.5 rounded-lg focus:outline-none focus:border-background/60"
+                  />
+                  <button
+                    onClick={saveRename}
+                    aria-label="Save name"
+                    className="h-8 w-8 rounded-lg bg-background text-foreground flex items-center justify-center hover:opacity-90"
+                  >
+                    <Check className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={() => setRenaming(false)}
+                    aria-label="Cancel rename"
+                    className="h-8 w-8 rounded-lg bg-background/15 text-background flex items-center justify-center hover:bg-background/25"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 mb-1">
+                  <p className="text-sm text-background/60">{activeClassroom.name}</p>
+                  <button
+                    onClick={startRename}
+                    aria-label="Rename classroom"
+                    className="h-6 w-6 rounded-md text-background/60 hover:text-background hover:bg-background/15 flex items-center justify-center transition-colors"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
               <p className="text-xs text-background/50 mb-3">Classroom code</p>
               <div className="font-display text-5xl md:text-6xl font-semibold tracking-tight font-mono">
                 {activeClassroom.code}
@@ -318,12 +430,32 @@ function FacultyOverview() {
                 student portal.
               </p>
             </div>
-            <div className="flex md:justify-end">
+            <div className="flex md:justify-end items-start gap-2 flex-wrap">
               <button
                 onClick={copyCode}
                 className="inline-flex items-center gap-2 text-sm font-medium px-5 py-3 rounded-xl bg-background text-foreground hover:opacity-90 transition-opacity"
               >
                 {copied ? "Copied ✓" : "Copy code"}
+              </button>
+              <button
+                onClick={toggleActive}
+                title={activeClassroom.is_active ? "Close to new joins" : "Reopen joins"}
+                className={`inline-flex items-center gap-2 text-sm font-medium px-4 py-3 rounded-xl border transition-colors ${
+                  activeClassroom.is_active
+                    ? "bg-background/10 text-background border-background/25 hover:bg-background/20"
+                    : "bg-warning/20 text-warning-foreground border-warning/40 hover:bg-warning/30"
+                }`}
+              >
+                <Power className="h-4 w-4" />
+                {activeClassroom.is_active ? "Open" : "Closed"}
+              </button>
+              <button
+                onClick={() => setConfirmDelete(true)}
+                aria-label="Delete classroom"
+                className="inline-flex items-center gap-2 text-sm font-medium px-4 py-3 rounded-xl bg-destructive/20 text-destructive-foreground border border-destructive/40 hover:bg-destructive/30 transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete
               </button>
             </div>
           </div>
@@ -384,6 +516,56 @@ function FacultyOverview() {
           )}
         </div>
       )}
+
+      {/* Delete classroom confirmation */}
+      <AnimatePresence>
+        {confirmDelete && activeClassroom && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setConfirmDelete(false)}
+            className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-background border border-border p-6 shadow-elevated"
+            >
+              <div className="flex items-start gap-3">
+                <div className="h-10 w-10 rounded-2xl bg-destructive/15 text-destructive flex items-center justify-center shrink-0">
+                  <Trash2 className="h-5 w-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="font-display text-lg font-semibold tracking-tight">
+                    Delete "{activeClassroom.name}"?
+                  </h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    This permanently removes the classroom, its enrollments, tests, and questions.
+                    This cannot be undone.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  onClick={() => setConfirmDelete(false)}
+                  className="text-sm font-medium px-4 py-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={deleteClassroom}
+                  className="text-sm font-medium px-4 py-2 rounded-xl bg-destructive text-destructive-foreground hover:opacity-90"
+                >
+                  Delete classroom
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

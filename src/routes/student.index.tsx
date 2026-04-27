@@ -27,6 +27,17 @@ interface ExamCard {
   duration_minutes: number;
   questions_per_student: number;
   pool_size: number;
+  starts_at: string | null;
+  ends_at: string | null;
+}
+
+type ExamStatus = "active" | "upcoming" | "ended";
+
+function statusOf(e: Pick<ExamCard, "starts_at" | "ends_at">): ExamStatus {
+  const now = Date.now();
+  if (e.ends_at && new Date(e.ends_at).getTime() < now) return "ended";
+  if (e.starts_at && new Date(e.starts_at).getTime() > now) return "upcoming";
+  return "active";
 }
 
 const THUMBS = [examNetworks, examOop, examDefault];
@@ -66,7 +77,7 @@ function DashboardPage() {
     const { data: t } = await supabase
       .from("tests")
       .select(
-        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status,created_at"
+        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status,starts_at,ends_at,created_at"
       )
       .in("classroom_id", ids)
       .eq("status", "published")
@@ -81,6 +92,8 @@ function DashboardPage() {
         duration_minutes: row.duration_minutes,
         questions_per_student: row.questions_per_student,
         pool_size: (row.pool_question_ids ?? []).length,
+        starts_at: row.starts_at,
+        ends_at: row.ends_at,
       }))
     );
     setLoading(false);
@@ -167,6 +180,7 @@ function DashboardPage() {
                     <Mic className="h-3 w-3 text-primary" />
                     Viva Test
                   </span>
+                  <StatusPill status={statusOf(e)} />
                 </div>
                 <div className="p-5">
                   <p className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
@@ -218,6 +232,35 @@ function StatPill({ label, value }: { label: string; value: number }) {
       </div>
       <div className="font-display text-base font-semibold leading-tight">{value}</div>
     </div>
+  );
+}
+
+function StatusPill({ status }: { status: ExamStatus }) {
+  const map: Record<ExamStatus, { label: string; cls: string; dot: string }> = {
+    active: {
+      label: "Active",
+      cls: "bg-success/15 text-success border-success/30",
+      dot: "bg-success animate-pulse",
+    },
+    upcoming: {
+      label: "Upcoming",
+      cls: "bg-warning/15 text-warning-foreground border-warning/30",
+      dot: "bg-warning",
+    },
+    ended: {
+      label: "Ended",
+      cls: "bg-destructive/10 text-destructive border-destructive/30",
+      dot: "bg-destructive",
+    },
+  };
+  const s = map[status];
+  return (
+    <span
+      className={`absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full backdrop-blur text-[10px] font-semibold uppercase tracking-wider border ${s.cls}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
+      {s.label}
+    </span>
   );
 }
 
