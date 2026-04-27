@@ -8,6 +8,29 @@ import {
   analyzeSnapshot,
 } from "./ai.server";
 
+/**
+ * Hide internal database/library messages from clients while still logging
+ * the real error server-side for debugging. Pass a stable user-facing message.
+ */
+function safeFail(scope: string, err: unknown, userMessage: string): never {
+  console.error(`[${scope}]`, err);
+  throw new Error(userMessage);
+}
+
+/** Verify the caller has the faculty (or admin) role. */
+async function requireFacultyRole(userId: string): Promise<void> {
+  const { data, error } = await supabaseAdmin
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", userId);
+  if (error) safeFail("requireFacultyRole", error, "Authorization check failed");
+  const roles = (data ?? []).map((r: { role: string }) => r.role);
+  if (!roles.includes("faculty") && !roles.includes("admin")) {
+    throw new Error("Faculty role required");
+  }
+}
+
+
 const ALLOWED_MIME = new Set([
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -69,13 +92,16 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
     const t0 = Date.now();
     const { supabase, userId } = context;
 
+    // Explicit role check — defense in depth on top of RLS.
+    await requireFacultyRole(userId);
+
     // Authorization: caller must own the classroom.
     const { data: cls, error: clsErr } = await supabase
       .from("classrooms")
       .select("id")
       .eq("id", data.classroomId)
       .maybeSingle();
-    if (clsErr) throw new Error(clsErr.message);
+    if (clsErr) safeFail("parseDocument.cls", clsErr, "Classroom lookup failed");
     if (!cls) throw new Error("Classroom not found or access denied");
 
     // Decode in-memory only. Never touch storage.
@@ -182,20 +208,45 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
 export const reparseDocumentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
-    (d: { documentId: string; fileBase64: string; mimeType?: string | null; fileName?: string }) => {
+    (d: {
+      documentId: string;
+      fileBase64: string;
+      mimeType?: string | null;
+      fileName?: string;
+      sizeBytes?: number;
+    }) => {
       if (!d?.documentId) throw new Error("documentId is required");
       if (!d?.fileBase64) throw new Error("fileBase64 is required");
-      return d;
+      if (d.sizeBytes && d.sizeBytes > MAX_BYTES)
+        throw new Error("File exceeds 30 MB limit");
+      const mt = d.mimeType ?? "";
+      const fn = (d.fileName ?? "").toLowerCase();
+      if (!ALLOWED_MIME.has(mt)) {
+        if (
+          !fn.endsWith(".pdf") &&
+          !fn.endsWith(".pptx") &&
+          !fn.endsWith(".docx")
+        ) {
+          throw new Error("Unsupported file type. Upload PDF, PPTX, or DOCX.");
+        }
+      }
+      return {
+        documentId: d.documentId,
+        fileBase64: d.fileBase64,
+        mimeType: mt,
+        fileName: (d.fileName ?? "").slice(0, 255),
+      };
     }
   )
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await requireFacultyRole(userId);
     const { data: doc, error } = await supabase
       .from("source_documents")
       .select("id,file_name,mime_type")
       .eq("id", data.documentId)
       .maybeSingle();
-    if (error) throw new Error(error.message);
+    if (error) safeFail("reparse.lookup", error, "Document lookup failed");
     if (!doc) throw new Error("Document not found");
 
     await supabaseAdmin
@@ -266,12 +317,13 @@ export const generateQuestionsFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
+    await requireFacultyRole(userId);
     const { data: cls, error: clsErr } = await supabase
       .from("classrooms")
       .select("id")
       .eq("id", data.classroomId)
       .maybeSingle();
-    if (clsErr) throw new Error(clsErr.message);
+    if (clsErr) safeFail("generate.cls", clsErr, "Classroom lookup failed");
     if (!cls) throw new Error("Classroom not found or access denied");
 
     const { data: doc } = await supabase
@@ -383,15 +435,19 @@ export const evaluateAttemptQuestionFn = createServerFn({ method: "POST" })
 /** Analyze a webcam snapshot and log the verdict. */
 export const analyzeSnapshotFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { attemptId: string; imageDataUrl: string; storagePath: string }) => {
+  .inputValidator((d: { attemptId: string; imageDataUrl: string }) => {
     if (!d?.attemptId) throw new Error("attemptId required");
+    if (typeof d.attemptId !== "string" || d.attemptId.length > 64)
+      throw new Error("Invalid attemptId");
     if (!d?.imageDataUrl?.startsWith("data:image/"))
       throw new Error("Invalid image data");
-    if (!d?.storagePath) throw new Error("storagePath required");
-    return d;
+    // Cap payload size: ~1.5 MB base64 image max
+    if (d.imageDataUrl.length > 2_000_000)
+      throw new Error("Snapshot too large");
+    return { attemptId: d.attemptId, imageDataUrl: d.imageDataUrl };
   })
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
     // Verify attempt belongs to caller
     const { data: att } = await supabase
       .from("attempts")
@@ -399,6 +455,7 @@ export const analyzeSnapshotFn = createServerFn({ method: "POST" })
       .eq("id", data.attemptId)
       .maybeSingle();
     if (!att) throw new Error("Attempt not found");
+    if (att.student_id !== userId) throw new Error("Forbidden");
 
     let analysis;
     try {
@@ -410,9 +467,12 @@ export const analyzeSnapshotFn = createServerFn({ method: "POST" })
       };
     }
 
+    // SERVER-DERIVED storage path — never trust the client.
+    const storagePath = `${userId}/${data.attemptId}/${Date.now()}.jpg`;
+
     await supabaseAdmin.from("attempt_snapshots").insert({
       attempt_id: data.attemptId,
-      storage_path: data.storagePath,
+      storage_path: storagePath,
       ai_verdict: analysis.verdict,
       ai_notes: analysis.notes,
     });

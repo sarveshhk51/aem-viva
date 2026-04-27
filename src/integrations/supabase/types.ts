@@ -734,6 +734,10 @@ export type Database = {
       }
       start_attempt: { Args: { _test_id: string }; Returns: string }
       submit_attempt: { Args: { _attempt_id: string }; Returns: number }
+      users_share_classroom: {
+        Args: { _a: string; _b: string }
+        Returns: boolean
+      }
     }
     Enums: {
       app_role: "admin" | "faculty" | "student"
