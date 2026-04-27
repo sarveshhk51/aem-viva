@@ -363,11 +363,13 @@ function TestPage() {
           await videoRef.current.play().catch(() => undefined);
         }
 
-        // Start in-browser proctor (phone + multi-person). Loads model lazily.
+        // Start in-browser proctor with the test's configured sampling.
         if (videoRef.current) {
           const proctor = new Proctor({
             attemptId: attempt.id,
             video: videoRef.current,
+            config: attempt.proctorConfig,
+            onConnectionChange: (s) => setConnState(s),
             onEvent: (e: ProctorEvent) => {
               if (e.kind === "phone") setPhoneStrikes(e.count);
               else setMultiStrikes(e.count);
@@ -391,7 +393,7 @@ function TestPage() {
           void proctor.start();
         }
 
-        // Server-side snapshot backup every 30s (lower frequency since proctor handles realtime)
+        // Server-side snapshot backup every 30s (faculty live-view feed).
         snapTimer = setInterval(() => void captureAndUpload(), 30000);
         setTimeout(() => void captureAndUpload(), 6000);
       } catch {
@@ -424,10 +426,22 @@ function TestPage() {
     const dataUrl = c.toDataURL("image/jpeg", 0.6);
     const blob = await (await fetch(dataUrl)).blob();
     const path = `${user.id}/${a.id}/${Date.now()}.jpg`;
-    const { error: upErr } = await supabase.storage
-      .from("viva-snapshots")
-      .upload(path, blob, { contentType: "image/jpeg" });
-    if (upErr) return;
+
+    // Retry upload with exponential backoff so a transient drop doesn't kill
+    // the faculty live-view feed.
+    let uploaded = false;
+    for (let i = 0; i < 3 && !uploaded; i++) {
+      const { error: upErr } = await supabase.storage
+        .from("viva-snapshots")
+        .upload(path, blob, { contentType: "image/jpeg" });
+      if (!upErr) {
+        uploaded = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 600 * Math.pow(2, i)));
+    }
+    if (!uploaded) return;
+
     try {
       await analyzeSnapshotFn({
         data: { attemptId: a.id, imageDataUrl: dataUrl, storagePath: path },
