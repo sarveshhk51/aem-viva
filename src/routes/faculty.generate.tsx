@@ -657,7 +657,69 @@ function GeneratePage() {
 
           {/* Editor / generator */}
           <section className="space-y-6 min-w-0">
-            {!activeDoc ? (
+            {viewMode === "combined" ? (
+              <div className="rounded-3xl bg-background border border-border p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display font-semibold flex items-center gap-2">
+                      <span className="inline-block h-2 w-2 rounded-full bg-primary" />
+                      Combined source text
+                    </h2>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Aggregated from {combinedDocCount} parsed file
+                      {combinedDocCount === 1 ? "" : "s"} · deleting any file
+                      removes only its segment.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditText(combinedText)}
+                    className="text-xs font-medium px-3 py-1.5 rounded-lg bg-secondary hover:bg-secondary/70 text-secondary-foreground"
+                  >
+                    Reset to combined
+                  </button>
+                </div>
+
+                {combinedDocCount === 0 ? (
+                  <div className="text-sm text-muted-foreground py-8 text-center">
+                    No parsed documents yet. Upload PDF, PPTX, or DOCX files.
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {docs
+                        .filter((d) => d.status === "parsed" && d.parsed_text)
+                        .map((d) => (
+                          <span
+                            key={d.id}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full bg-secondary text-secondary-foreground"
+                          >
+                            <span className="truncate max-w-[180px]">{d.file_name}</span>
+                            <span className="text-muted-foreground">
+                              {(d.parsed_text ?? "").length.toLocaleString()}
+                            </span>
+                          </span>
+                        ))}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-muted-foreground mb-2">
+                        Combined extracted text (editable — refine before generating)
+                      </label>
+                      <textarea
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                        rows={16}
+                        placeholder="Combined text will appear here…"
+                        className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-sm font-mono leading-relaxed focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                      />
+                      <div className="mt-1.5 text-xs text-muted-foreground">
+                        {editText.length.toLocaleString()} characters
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : !activeDoc ? (
               <div className="rounded-3xl bg-background border border-border p-12 text-center">
                 <div className="mx-auto h-14 w-14 rounded-2xl bg-accent text-accent-foreground flex items-center justify-center mb-4">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
@@ -674,20 +736,23 @@ function GeneratePage() {
                   Upload study material to begin
                 </h3>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  PDF or PPTX · we extract the text on the server, then generate
-                  ~50 questions with AI.
+                  PDF, PPTX, or DOCX · we extract the text on the server, then
+                  generate ~50 questions with AI.
                 </p>
               </div>
             ) : (
               <>
                 <div className="rounded-3xl bg-background border border-border p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="font-display font-semibold">
+                    <div className="min-w-0">
+                      <h2 className="font-display font-semibold truncate">
                         {activeDoc.file_name}
                       </h2>
-                      <div className="mt-1 flex items-center gap-2">
+                      <div className="mt-1 flex items-center gap-2 flex-wrap">
                         <StatusPill status={activeDoc.status} />
+                        <span className="text-[11px] text-muted-foreground">
+                          {(activeDoc.parsed_text ?? "").length.toLocaleString()} chars
+                        </span>
                         {activeDoc.error_message && (
                           <span className="text-xs text-destructive">
                             {activeDoc.error_message}
@@ -717,7 +782,11 @@ function GeneratePage() {
 
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-2">
-                      Extracted source text (editable — refine before generating)
+                      Extracted source text from{" "}
+                      <span className="font-semibold text-foreground">
+                        {activeDoc.file_name}
+                      </span>{" "}
+                      (editable — refine before generating)
                     </label>
                     <textarea
                       value={editText}
