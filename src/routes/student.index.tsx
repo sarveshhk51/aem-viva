@@ -1,229 +1,266 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { motion, AnimatePresence } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { motion } from "framer-motion";
+import { useCallback, useEffect, useState } from "react";
+import { Mic, Clock, FileText, Sparkles, ArrowRight, PlusCircle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName } from "@/lib/auth";
+import examNetworks from "@/assets/exam-networks.jpg";
+import examOop from "@/assets/exam-oop.jpg";
+import examDefault from "@/assets/exam-default.jpg";
 
 export const Route = createFileRoute("/student/")({
-  component: JoinPage,
+  head: () => ({
+    meta: [
+      { title: "Dashboard — VivaAI" },
+      { name: "description", content: "All active vivas, results, and your classrooms." },
+    ],
+  }),
+  component: DashboardPage,
 });
 
-const CODE_LEN = 6;
-
-interface JoinedClassroom {
-  enrollment_id: string;
+interface ExamCard {
+  id: string;
   classroom_id: string;
-  name: string;
-  code: string;
-  joined_at: string;
+  classroom_name: string;
+  title: string;
+  description: string | null;
+  duration_minutes: number;
+  questions_per_student: number;
+  pool_size: number;
 }
 
-function JoinPage() {
-  const navigate = useNavigate();
+const THUMBS = [examNetworks, examOop, examDefault];
+function thumbFor(id: string) {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return THUMBS[h % THUMBS.length];
+}
+
+function DashboardPage() {
   const { user, profile } = useAuth();
-  const [digits, setDigits] = useState<string[]>(Array(CODE_LEN).fill(""));
-  const [error, setError] = useState<string | null>(null);
-  const [joining, setJoining] = useState(false);
-  const [classes, setClasses] = useState<JoinedClassroom[]>([]);
-  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const navigate = useNavigate();
+  const [exams, setExams] = useState<ExamCard[]>([]);
+  const [classroomCount, setClassroomCount] = useState(0);
+  const [loading, setLoading] = useState(true);
 
-  // Load my classrooms
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!user) return;
-    let cancelled = false;
-    (async () => {
-      const { data: enr } = await supabase
-        .from("enrollments")
-        .select("id,classroom_id,joined_at")
-        .eq("student_id", user.id)
-        .order("joined_at", { ascending: false });
-      if (!enr || enr.length === 0) {
-        if (!cancelled) setClasses([]);
-        return;
-      }
-      const ids = enr.map((e) => e.classroom_id);
-      const { data: cls } = await supabase
-        .from("classrooms")
-        .select("id,name,code")
-        .in("id", ids);
-      const map = new Map<string, { name: string; code: string }>();
-      (cls ?? []).forEach((c) => map.set(c.id, c));
-      if (cancelled) return;
-      setClasses(
-        enr
-          .filter((e) => map.has(e.classroom_id))
-          .map((e) => ({
-            enrollment_id: e.id,
-            classroom_id: e.classroom_id,
-            joined_at: e.joined_at,
-            name: map.get(e.classroom_id)!.name,
-            code: map.get(e.classroom_id)!.code,
-          }))
-      );
-    })();
+    setLoading(true);
+    const { data: enr } = await supabase
+      .from("enrollments")
+      .select("classroom_id")
+      .eq("student_id", user.id);
+    const ids = (enr ?? []).map((e) => e.classroom_id);
+    setClassroomCount(ids.length);
+    if (ids.length === 0) {
+      setExams([]);
+      setLoading(false);
+      return;
+    }
+    const { data: cls } = await supabase
+      .from("classrooms")
+      .select("id,name")
+      .in("id", ids);
+    const nameMap = new Map<string, string>();
+    (cls ?? []).forEach((c) => nameMap.set(c.id, c.name));
+    const { data: t } = await supabase
+      .from("tests")
+      .select(
+        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status,created_at"
+      )
+      .in("classroom_id", ids)
+      .eq("status", "published")
+      .order("created_at", { ascending: false });
+    setExams(
+      (t ?? []).map((row) => ({
+        id: row.id,
+        classroom_id: row.classroom_id,
+        classroom_name: nameMap.get(row.classroom_id) ?? "Classroom",
+        title: row.title,
+        description: row.description,
+        duration_minutes: row.duration_minutes,
+        questions_per_student: row.questions_per_student,
+        pool_size: (row.pool_question_ids ?? []).length,
+      }))
+    );
+    setLoading(false);
+  }, [user]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Realtime: re-fetch when tests change
+  useEffect(() => {
+    const channel = supabase
+      .channel("dashboard-tests")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "tests" },
+        () => void load(),
+      )
+      .subscribe();
     return () => {
-      cancelled = true;
+      void supabase.removeChannel(channel);
     };
-  }, [user, joining]);
+  }, [load]);
 
-  const onChange = (i: number, v: string) => {
-    const ch = v
-      .replace(/[^a-zA-Z0-9]/g, "")
-      .slice(-1)
-      .toUpperCase();
-    const next = [...digits];
-    next[i] = ch;
-    setDigits(next);
-    setError(null);
-    if (ch && i < CODE_LEN - 1) refs.current[i + 1]?.focus();
-  };
-
-  const onKey = (i: number, e: React.KeyboardEvent) => {
-    if (e.key === "Backspace" && !digits[i] && i > 0) {
-      refs.current[i - 1]?.focus();
-    }
-  };
-
-  const onPaste = (e: React.ClipboardEvent) => {
-    const text = e.clipboardData
-      .getData("text")
-      .replace(/[^a-zA-Z0-9]/g, "")
-      .toUpperCase()
-      .slice(0, CODE_LEN);
-    if (!text) return;
-    e.preventDefault();
-    const next = Array(CODE_LEN).fill("");
-    text.split("").forEach((c, idx) => (next[idx] = c));
-    setDigits(next);
-    refs.current[Math.min(text.length, CODE_LEN - 1)]?.focus();
-  };
-
-  const join = async () => {
-    const code = digits.join("");
-    if (code.length !== CODE_LEN) {
-      setError("Please enter the full 6-character code.");
-      return;
-    }
-    setJoining(true);
-    const { error: rpcErr } = await supabase.rpc("join_classroom_by_code", {
-      _code: code,
-    });
-    if (rpcErr) {
-      setError(rpcErr.message);
-      setJoining(false);
-      return;
-    }
-    toast.success("Joined classroom.");
-    setDigits(Array(CODE_LEN).fill(""));
-    setJoining(false);
-    navigate({ to: "/student/tests" });
-  };
-
-  const studentName = displayName(profile, user?.email).split(" ")[0];
+  const firstName = displayName(profile, user?.email).split(" ")[0];
 
   return (
-    <div className="max-w-xl mx-auto py-8">
-      <header className="text-center mb-10">
-        <p className="text-sm text-muted-foreground">Welcome back, {studentName}</p>
-        <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight mt-1">
-          Join a classroom
-        </h1>
-        <p className="mt-3 text-sm text-muted-foreground">
-          Enter the 6-character code shared by your faculty.
-        </p>
+    <div className="space-y-8">
+      {/* Greeting + stats */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm text-muted-foreground">Welcome back, {firstName}</p>
+          <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight mt-1">
+            All Active Exams
+          </h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <StatPill label="Classrooms" value={classroomCount} />
+          <StatPill label="Active vivas" value={exams.length} />
+        </div>
       </header>
 
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.2, 0.8, 0.2, 1] }}
-        className="rounded-3xl glass-strong border border-border/60 p-8 shadow-soft card-lift"
-      >
-        <div className="flex justify-center gap-2 sm:gap-3" onPaste={onPaste}>
-          {digits.map((d, i) => (
-            <input
-              key={i}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
-              value={d}
-              onChange={(e) => onChange(i, e.target.value)}
-              onKeyDown={(e) => onKey(i, e)}
-              maxLength={1}
-              inputMode="text"
-              autoComplete="off"
-              className="h-14 w-11 sm:h-16 sm:w-14 rounded-xl bg-surface border border-border text-center font-display text-2xl font-semibold focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10 transition-all"
-            />
-          ))}
-        </div>
-
-        <AnimatePresence>
-          {error && (
-            <motion.p
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              className="mt-4 text-center text-xs text-destructive font-medium"
-            >
-              {error}
-            </motion.p>
-          )}
-        </AnimatePresence>
-
-        <button
-          onClick={join}
-          disabled={joining}
-          className="mt-6 w-full inline-flex items-center justify-center gap-2 text-sm font-medium px-4 py-3 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+      {/* Cards */}
+      {loading ? (
+        <CardSkeletonGrid />
+      ) : exams.length === 0 ? (
+        <EmptyState onJoin={() => navigate({ to: "/student/join" })} />
+      ) : (
+        <motion.div
+          initial="hidden"
+          animate="show"
+          variants={{
+            hidden: {},
+            show: { transition: { staggerChildren: 0.06 } },
+          }}
+          className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
         >
-          {joining ? (
-            <span className="inline-block h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
-          ) : (
-            <>Join classroom →</>
-          )}
-        </button>
-      </motion.div>
-
-      {classes.length > 0 && (
-        <div className="mt-10">
-          <h2 className="font-display font-semibold mb-3 px-1">Your classrooms</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {classes.map((c, idx) => (
-              <motion.div
-                key={c.enrollment_id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.05 * idx, duration: 0.3 }}
-                className="rounded-2xl glass border border-border/60 p-4 card-lift cursor-default"
+          {exams.map((e) => (
+            <motion.article
+              key={e.id}
+              variants={{
+                hidden: { opacity: 0, y: 14 },
+                show: { opacity: 1, y: 0, transition: { duration: 0.35, ease: [0.2, 0.8, 0.2, 1] } },
+              }}
+              className="group rounded-3xl bg-card border border-border/60 overflow-hidden shadow-soft card-lift"
+            >
+              <Link
+                to="/student/tests"
+                preload="intent"
+                className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-3xl"
               >
-                <div className="flex items-center justify-between">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">{c.name}</div>
-                    <div className="text-xs text-muted-foreground font-mono mt-0.5">
-                      {c.code}
-                    </div>
-                  </div>
-                  <span className="text-[10px] uppercase tracking-wider text-muted-foreground shrink-0 ml-3">
-                    {timeAgo(c.joined_at)}
+                <div className="relative aspect-[16/9] overflow-hidden">
+                  <img
+                    src={thumbFor(e.id)}
+                    alt=""
+                    width={768}
+                    height={432}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent" />
+                  <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background/85 backdrop-blur text-[10px] font-semibold uppercase tracking-wider">
+                    <Mic className="h-3 w-3 text-primary" />
+                    Viva Test
                   </span>
                 </div>
-              </motion.div>
-            ))}
-          </div>
-        </div>
+                <div className="p-5">
+                  <p className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
+                    {e.classroom_name}
+                  </p>
+                  <h3 className="font-display text-lg font-semibold tracking-tight line-clamp-1">
+                    {e.title}
+                  </h3>
+                  {e.description && (
+                    <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
+                      {e.description}
+                    </p>
+                  )}
+                  <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <FileText className="h-3.5 w-3.5" />
+                      {e.questions_per_student} Qs
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="h-3.5 w-3.5" />
+                      {e.duration_minutes} min
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Pool {e.pool_size}
+                    </span>
+                  </div>
+                  <div className="mt-5 flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">AI evaluated</span>
+                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-primary group-hover:translate-x-0.5 transition-transform">
+                      Start <ArrowRight className="h-4 w-4" />
+                    </span>
+                  </div>
+                </div>
+              </Link>
+            </motion.article>
+          ))}
+        </motion.div>
       )}
     </div>
   );
 }
 
-function timeAgo(iso: string) {
-  const diff = Date.now() - new Date(iso).getTime();
-  const s = Math.floor(diff / 1000);
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `${d}d ago`;
+function StatPill({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="px-3.5 py-2 rounded-2xl glass border border-border/60 text-right">
+      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+        {label}
+      </div>
+      <div className="font-display text-base font-semibold leading-tight">{value}</div>
+    </div>
+  );
+}
+
+function CardSkeletonGrid() {
+  return (
+    <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      {Array.from({ length: 6 }).map((_, i) => (
+        <div
+          key={i}
+          className="rounded-3xl bg-card border border-border/60 overflow-hidden shadow-soft"
+        >
+          <div className="aspect-[16/9] bg-muted animate-pulse" />
+          <div className="p-5 space-y-3">
+            <div className="h-3 w-20 bg-muted animate-pulse rounded" />
+            <div className="h-5 w-3/4 bg-muted animate-pulse rounded" />
+            <div className="h-3 w-1/2 bg-muted animate-pulse rounded" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EmptyState({ onJoin }: { onJoin: () => void }) {
+  return (
+    <div className="rounded-3xl glass-strong border border-border/60 p-12 text-center">
+      <div className="mx-auto h-14 w-14 rounded-2xl bg-[var(--gradient-primary)] flex items-center justify-center text-primary-foreground shadow-glow mb-5">
+        <PlusCircle className="h-6 w-6" />
+      </div>
+      <h2 className="font-display text-xl font-semibold tracking-tight">
+        No active exams yet
+      </h2>
+      <p className="mt-2 text-sm text-muted-foreground max-w-md mx-auto">
+        Join a classroom with the 6-character code from your faculty to see
+        published vivas here.
+      </p>
+      <button
+        onClick={onJoin}
+        className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground text-sm font-medium hover:opacity-90"
+      >
+        Join a classroom
+        <ArrowRight className="h-4 w-4" />
+      </button>
+    </div>
+  );
 }
