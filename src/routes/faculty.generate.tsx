@@ -462,6 +462,23 @@ function GeneratePage() {
     return Array.from(s);
   }, [questions]);
 
+  // Combined text from all parsed documents, with filename headers.
+  // Deleting a doc naturally removes only its segment because this is derived.
+  const combinedText = useMemo(() => {
+    return docs
+      .filter((d) => d.status === "parsed" && d.parsed_text)
+      .map(
+        (d) =>
+          `===== ${d.file_name} =====\n${(d.parsed_text ?? "").trim()}`,
+      )
+      .join("\n\n");
+  }, [docs]);
+
+  const combinedDocCount = useMemo(
+    () => docs.filter((d) => d.status === "parsed" && d.parsed_text).length,
+    [docs],
+  );
+
   const filtered = useMemo(
     () =>
       questions.filter(
