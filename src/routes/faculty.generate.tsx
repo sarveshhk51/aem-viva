@@ -680,13 +680,22 @@ function GeneratePage() {
                       removes only its segment.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setEditText(combinedText)}
-                    className="text-xs font-medium px-3 py-1.5 rounded-lg bg-secondary hover:bg-secondary/70 text-secondary-foreground"
-                  >
-                    Reset to combined
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditText(combinedText)}
+                      className="text-xs font-medium px-3 py-1.5 rounded-lg bg-secondary hover:bg-secondary/70 text-secondary-foreground"
+                    >
+                      Reset to combined
+                    </button>
+                    <button
+                      onClick={generate}
+                      disabled={generating || combinedDocCount === 0}
+                      className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                    >
+                      {generating ? "Generating…" : "✨ Generate 50 questions"}
+                    </button>
+                  </div>
                 </div>
 
                 {combinedDocCount === 0 ? (
