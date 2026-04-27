@@ -77,7 +77,7 @@ function DashboardPage() {
     const { data: t } = await supabase
       .from("tests")
       .select(
-        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status,created_at"
+        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status,starts_at,ends_at,created_at"
       )
       .in("classroom_id", ids)
       .eq("status", "published")
@@ -92,6 +92,8 @@ function DashboardPage() {
         duration_minutes: row.duration_minutes,
         questions_per_student: row.questions_per_student,
         pool_size: (row.pool_question_ids ?? []).length,
+        starts_at: row.starts_at,
+        ends_at: row.ends_at,
       }))
     );
     setLoading(false);
