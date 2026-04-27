@@ -903,6 +903,65 @@ function GeneratePage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Confirm: delete document */}
+      <ConfirmDialog
+        open={!!confirmDeleteDocId}
+        title="Delete this document?"
+        description="The extracted text and all generated questions will be permanently removed."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmDeleteDocId(null)}
+        onConfirm={() => {
+          const id = confirmDeleteDocId;
+          setConfirmDeleteDocId(null);
+          const doc = docs.find((x) => x.id === id);
+          if (doc) void performDeleteDocument(doc);
+        }}
+      />
+
+      {/* Confirm: delete question */}
+      <ConfirmDialog
+        open={!!confirmDeleteQId}
+        title="Delete this question?"
+        description="This can't be undone."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmDeleteQId(null)}
+        onConfirm={() => {
+          const id = confirmDeleteQId;
+          setConfirmDeleteQId(null);
+          if (id) void performDeleteQuestion(id);
+        }}
+      />
+
+      {/* Upload / extracting overlay */}
+      <AnimatePresence>
+        {uploadProgress && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="fixed bottom-6 right-6 z-40 rounded-2xl bg-background border border-border shadow-elevated p-4 w-80"
+          >
+            <div className="flex items-center gap-3">
+              <span className="inline-block h-5 w-5 rounded-full border-2 border-foreground/20 border-t-foreground animate-spin" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium truncate">
+                  {uploadProgress.fileName}
+                </div>
+                <div className="text-xs text-muted-foreground capitalize">
+                  {uploadProgress.phase === "reading" && "Reading file…"}
+                  {uploadProgress.phase === "extracting" && "Extracting text…"}
+                  {uploadProgress.phase === "saving" && "Saving extracted text…"}
+                  {" · "}
+                  {uploadProgress.current}/{uploadProgress.total}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
