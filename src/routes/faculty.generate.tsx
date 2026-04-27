@@ -526,12 +526,15 @@ function GeneratePage() {
           <label className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 cursor-pointer">
             <input
               type="file"
+              multiple
               className="hidden"
               accept={ACCEPT}
               onChange={onFile}
-              disabled={uploading || !classroomId}
+              disabled={!!uploadProgress || !classroomId}
             />
-            {uploading ? "Uploading…" : "+ Upload PDF/PPTX"}
+            {uploadProgress
+              ? `Processing ${uploadProgress.current}/${uploadProgress.total}…`
+              : "+ Upload PDF / PPTX / DOCX"}
           </label>
         </div>
       </header>
