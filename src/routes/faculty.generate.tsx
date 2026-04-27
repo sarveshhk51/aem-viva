@@ -91,6 +91,7 @@ function GeneratePage() {
   } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [editText, setEditText] = useState("");
+  const [viewMode, setViewMode] = useState<"single" | "combined">("single");
   const [filterTopic, setFilterTopic] = useState<string>("all");
   const [filterDiff, setFilterDiff] = useState<string>("all");
 
@@ -251,22 +252,33 @@ function GeneratePage() {
       fileBase64,
       sizeBytes: file.size,
     };
+    const extractError = (err: unknown): string => {
+      if (!err) return "Parsing failed. Please try a different file.";
+      if (err instanceof Error) return err.message || "Parsing failed.";
+      if (typeof err === "string") return err;
+      if (typeof err === "object") {
+        const o = err as { message?: unknown; error?: unknown };
+        if (typeof o.message === "string" && o.message) return o.message;
+        if (typeof o.error === "string" && o.error) return o.error;
+      }
+      return "Parsing failed. Please try a different file.";
+    };
     let result = await parseDocumentFn({ data: args }).catch((err) => ({
       ok: false as const,
-      error: err instanceof Error ? err.message : "Parse error",
+      error: extractError(err),
     }));
     if (!result.ok) {
       // single retry on transient failure
       await new Promise((r) => setTimeout(r, 600));
       result = await parseDocumentFn({ data: args }).catch((err) => ({
         ok: false as const,
-        error: err instanceof Error ? err.message : "Parse error",
+        error: extractError(err),
       }));
     }
 
     setUploadProgress({ current: index, total, fileName: file.name, phase: "saving" });
     if (!result.ok) {
-      toast.error(`${file.name}: ${result.error}`);
+      toast.error(`${file.name}: ${result.error || "Parsing failed."}`);
       return;
     }
     toast.success(`${file.name}: extracted ${result.text.length.toLocaleString()} chars from ${result.pageCount} page(s).`);
@@ -299,9 +311,18 @@ function GeneratePage() {
   };
 
   const generate = async () => {
-    if (!activeDoc || !classroomId) return;
+    if (!classroomId) return;
     if ((editText?.trim().length ?? 0) < 200) {
       toast.error("Need at least 200 characters of source text.");
+      return;
+    }
+    // In combined mode, attach generated questions to the most recent parsed doc.
+    const targetDoc =
+      viewMode === "combined"
+        ? docs.find((d) => d.status === "parsed" && d.parsed_text)
+        : activeDoc;
+    if (!targetDoc) {
+      toast.error("Select a parsed document first.");
       return;
     }
     setGenerating(true);
@@ -309,7 +330,7 @@ function GeneratePage() {
       const res = await generateQuestionsFn({
         data: {
           classroomId,
-          documentId: activeDoc.id,
+          documentId: targetDoc.id,
           sourceText: editText,
           count: 50,
         },
@@ -322,7 +343,7 @@ function GeneratePage() {
         const { data } = await supabase
           .from("questions")
           .select(QUESTION_COLS)
-          .eq("source_document_id", activeDoc.id)
+          .eq("source_document_id", targetDoc.id)
           .order("display_order", { ascending: true })
           .order("created_at", { ascending: true });
         const rows = ((data ?? []) as unknown[]).map((r) => {
@@ -450,6 +471,23 @@ function GeneratePage() {
     return Array.from(s);
   }, [questions]);
 
+  // Combined text from all parsed documents, with filename headers.
+  // Deleting a doc naturally removes only its segment because this is derived.
+  const combinedText = useMemo(() => {
+    return docs
+      .filter((d) => d.status === "parsed" && d.parsed_text)
+      .map(
+        (d) =>
+          `===== ${d.file_name} =====\n${(d.parsed_text ?? "").trim()}`,
+      )
+      .join("\n\n");
+  }, [docs]);
+
+  const combinedDocCount = useMemo(
+    () => docs.filter((d) => d.status === "parsed" && d.parsed_text).length,
+    [docs],
+  );
+
   const filtered = useMemo(
     () =>
       questions.filter(
@@ -558,15 +596,40 @@ function GeneratePage() {
               </div>
             ) : (
               <div className="divide-y divide-border max-h-[60vh] overflow-y-auto">
+                {/* Combined view entry */}
+                {combinedDocCount > 0 && (
+                  <button
+                    onClick={() => {
+                      setViewMode("combined");
+                      setActiveDoc(null);
+                      setEditText(combinedText);
+                    }}
+                    className={`w-full text-left px-4 py-3 hover:bg-secondary/50 transition-colors ${
+                      viewMode === "combined" ? "bg-secondary" : ""
+                    }`}
+                  >
+                    <div className="text-sm font-medium truncate flex items-center gap-2">
+                      <span className="inline-block h-2 w-2 rounded-full bg-primary" />
+                      All documents
+                    </div>
+                    <div className="mt-1 text-[10px] text-muted-foreground">
+                      Combined text · {combinedDocCount} file{combinedDocCount === 1 ? "" : "s"} ·{" "}
+                      {combinedText.length.toLocaleString()} chars
+                    </div>
+                  </button>
+                )}
                 {docs.map((d) => (
                   <div
                     key={d.id}
                     className={`group flex items-center gap-1 px-2 hover:bg-secondary/50 transition-colors ${
-                      activeDoc?.id === d.id ? "bg-secondary" : ""
+                      viewMode === "single" && activeDoc?.id === d.id ? "bg-secondary" : ""
                     }`}
                   >
                     <button
-                      onClick={() => setActiveDoc(d)}
+                      onClick={() => {
+                        setViewMode("single");
+                        setActiveDoc(d);
+                      }}
                       className="flex-1 min-w-0 text-left px-2 py-3"
                     >
                       <div className="text-sm font-medium truncate">
@@ -577,6 +640,11 @@ function GeneratePage() {
                         <span className="text-[10px] text-muted-foreground">
                           {timeAgo(d.created_at)}
                         </span>
+                        {d.parsed_text && (
+                          <span className="text-[10px] text-muted-foreground">
+                            · {d.parsed_text.length.toLocaleString()} chars
+                          </span>
+                        )}
                       </div>
                     </button>
                     <button
@@ -598,7 +666,78 @@ function GeneratePage() {
 
           {/* Editor / generator */}
           <section className="space-y-6 min-w-0">
-            {!activeDoc ? (
+            {viewMode === "combined" ? (
+              <div className="rounded-3xl bg-background border border-border p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display font-semibold flex items-center gap-2">
+                      <span className="inline-block h-2 w-2 rounded-full bg-primary" />
+                      Combined source text
+                    </h2>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Aggregated from {combinedDocCount} parsed file
+                      {combinedDocCount === 1 ? "" : "s"} · deleting any file
+                      removes only its segment.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditText(combinedText)}
+                      className="text-xs font-medium px-3 py-1.5 rounded-lg bg-secondary hover:bg-secondary/70 text-secondary-foreground"
+                    >
+                      Reset to combined
+                    </button>
+                    <button
+                      onClick={generate}
+                      disabled={generating || combinedDocCount === 0}
+                      className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                    >
+                      {generating ? "Generating…" : "✨ Generate 50 questions"}
+                    </button>
+                  </div>
+                </div>
+
+                {combinedDocCount === 0 ? (
+                  <div className="text-sm text-muted-foreground py-8 text-center">
+                    No parsed documents yet. Upload PDF, PPTX, or DOCX files.
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {docs
+                        .filter((d) => d.status === "parsed" && d.parsed_text)
+                        .map((d) => (
+                          <span
+                            key={d.id}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full bg-secondary text-secondary-foreground"
+                          >
+                            <span className="truncate max-w-[180px]">{d.file_name}</span>
+                            <span className="text-muted-foreground">
+                              {(d.parsed_text ?? "").length.toLocaleString()}
+                            </span>
+                          </span>
+                        ))}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-muted-foreground mb-2">
+                        Combined extracted text (editable — refine before generating)
+                      </label>
+                      <textarea
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                        rows={16}
+                        placeholder="Combined text will appear here…"
+                        className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-sm font-mono leading-relaxed focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                      />
+                      <div className="mt-1.5 text-xs text-muted-foreground">
+                        {editText.length.toLocaleString()} characters
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : !activeDoc ? (
               <div className="rounded-3xl bg-background border border-border p-12 text-center">
                 <div className="mx-auto h-14 w-14 rounded-2xl bg-accent text-accent-foreground flex items-center justify-center mb-4">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
@@ -615,20 +754,23 @@ function GeneratePage() {
                   Upload study material to begin
                 </h3>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  PDF or PPTX · we extract the text on the server, then generate
-                  ~50 questions with AI.
+                  PDF, PPTX, or DOCX · we extract the text on the server, then
+                  generate ~50 questions with AI.
                 </p>
               </div>
             ) : (
               <>
                 <div className="rounded-3xl bg-background border border-border p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="font-display font-semibold">
+                    <div className="min-w-0">
+                      <h2 className="font-display font-semibold truncate">
                         {activeDoc.file_name}
                       </h2>
-                      <div className="mt-1 flex items-center gap-2">
+                      <div className="mt-1 flex items-center gap-2 flex-wrap">
                         <StatusPill status={activeDoc.status} />
+                        <span className="text-[11px] text-muted-foreground">
+                          {(activeDoc.parsed_text ?? "").length.toLocaleString()} chars
+                        </span>
                         {activeDoc.error_message && (
                           <span className="text-xs text-destructive">
                             {activeDoc.error_message}
@@ -658,7 +800,11 @@ function GeneratePage() {
 
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-2">
-                      Extracted source text (editable — refine before generating)
+                      Extracted source text from{" "}
+                      <span className="font-semibold text-foreground">
+                        {activeDoc.file_name}
+                      </span>{" "}
+                      (editable — refine before generating)
                     </label>
                     <textarea
                       value={editText}
