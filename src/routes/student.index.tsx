@@ -137,7 +137,8 @@ function JoinPage() {
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="rounded-3xl bg-background border border-border p-8 shadow-soft"
+        transition={{ duration: 0.35, ease: [0.2, 0.8, 0.2, 1] }}
+        className="rounded-3xl glass-strong border border-border/60 p-8 shadow-soft card-lift"
       >
         <div className="flex justify-center gap-2 sm:gap-3" onPaste={onPaste}>
           {digits.map((d, i) => (
@@ -186,22 +187,27 @@ function JoinPage() {
       {classes.length > 0 && (
         <div className="mt-10">
           <h2 className="font-display font-semibold mb-3 px-1">Your classrooms</h2>
-          <div className="rounded-3xl bg-background border border-border overflow-hidden divide-y divide-border">
-            {classes.map((c) => (
-              <div
+          <div className="grid gap-3 sm:grid-cols-2">
+            {classes.map((c, idx) => (
+              <motion.div
                 key={c.enrollment_id}
-                className="px-5 py-4 flex items-center justify-between"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.05 * idx, duration: 0.3 }}
+                className="rounded-2xl glass border border-border/60 p-4 card-lift cursor-default"
               >
-                <div>
-                  <div className="text-sm font-medium">{c.name}</div>
-                  <div className="text-xs text-muted-foreground font-mono mt-0.5">
-                    {c.code}
+                <div className="flex items-center justify-between">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">{c.name}</div>
+                    <div className="text-xs text-muted-foreground font-mono mt-0.5">
+                      {c.code}
+                    </div>
                   </div>
+                  <span className="text-[10px] uppercase tracking-wider text-muted-foreground shrink-0 ml-3">
+                    {timeAgo(c.joined_at)}
+                  </span>
                 </div>
-                <span className="text-xs text-muted-foreground">
-                  joined {timeAgo(c.joined_at)}
-                </span>
-              </div>
+              </motion.div>
             ))}
           </div>
         </div>
