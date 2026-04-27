@@ -27,6 +27,17 @@ interface ExamCard {
   duration_minutes: number;
   questions_per_student: number;
   pool_size: number;
+  starts_at: string | null;
+  ends_at: string | null;
+}
+
+type ExamStatus = "active" | "upcoming" | "ended";
+
+function statusOf(e: Pick<ExamCard, "starts_at" | "ends_at">): ExamStatus {
+  const now = Date.now();
+  if (e.ends_at && new Date(e.ends_at).getTime() < now) return "ended";
+  if (e.starts_at && new Date(e.starts_at).getTime() > now) return "upcoming";
+  return "active";
 }
 
 const THUMBS = [examNetworks, examOop, examDefault];
