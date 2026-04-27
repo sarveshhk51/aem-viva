@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName } from "@/lib/auth";
 
-export const Route = createFileRoute("/student/")({
+export const Route = createFileRoute("/student/join")({
   component: JoinPage,
 });
 
