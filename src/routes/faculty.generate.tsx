@@ -187,97 +187,115 @@ function GeneratePage() {
     };
   }, [activeDoc]);
 
-  // Upload + parse, with one automatic retry on transient failure
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f || !user || !classroomId) return;
-    if (f.size === 0) {
-      toast.error("File is empty.");
+  // Read a File as base64 (no data URL prefix). Uses FileReader so we don't
+  // block the main thread loading huge files into a string manually.
+  const fileToBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onerror = () => reject(new Error("Failed to read file"));
+      r.onload = () => {
+        const result = String(r.result ?? "");
+        const idx = result.indexOf(",");
+        resolve(idx >= 0 ? result.slice(idx + 1) : result);
+      };
+      r.readAsDataURL(file);
+    });
+
+  // Stream-style upload: send bytes directly to the server function which
+  // parses in-memory and never persists the original file.
+  const processFile = async (
+    file: File,
+    index: number,
+    total: number,
+  ): Promise<void> => {
+    if (!user || !classroomId) return;
+    if (file.size === 0) {
+      toast.error(`${file.name}: file is empty.`);
       return;
     }
-    if (f.size > MAX_SIZE_MB * 1024 * 1024) {
-      toast.error(`File too large (max ${MAX_SIZE_MB}MB).`);
+    if (file.size > MAX_SIZE_MB * 1024 * 1024) {
+      toast.error(`${file.name}: file too large (max ${MAX_SIZE_MB}MB).`);
       return;
     }
-    const lower = f.name.toLowerCase();
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith(".ppt") && !lower.endsWith(".pptx")) {
+      toast.error(`${file.name}: legacy .ppt unsupported — re-save as .pptx.`);
+      return;
+    }
+    if (lower.endsWith(".doc") && !lower.endsWith(".docx")) {
+      toast.error(`${file.name}: legacy .doc unsupported — re-save as .docx.`);
+      return;
+    }
     if (
       !lower.endsWith(".pdf") &&
       !lower.endsWith(".pptx") &&
       !lower.endsWith(".docx")
     ) {
-      toast.error("Please upload a PDF, PPTX, or DOCX file.");
+      toast.error(`${file.name}: please upload a PDF, PPTX, or DOCX file.`);
       return;
     }
-    setUploading(true);
-    let createdRow: SourceDoc | null = null;
+
+    setUploadProgress({ current: index, total, fileName: file.name, phase: "reading" });
+    let fileBase64: string;
     try {
-      const safeName = f.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const path = `${user.id}/${classroomId}/${Date.now()}-${safeName}`;
-      const { error: upErr } = await supabase.storage
-        .from("source-docs")
-        .upload(path, f, {
-          contentType: f.type || "application/octet-stream",
-          upsert: false,
-        });
-      if (upErr) throw new Error(`Upload failed: ${upErr.message}`);
+      fileBase64 = await fileToBase64(file);
+    } catch {
+      toast.error(`${file.name}: could not read file.`);
+      return;
+    }
 
-      const { data: row, error: insErr } = await supabase
-        .from("source_documents")
-        .insert({
-          classroom_id: classroomId,
-          uploader_id: user.id,
-          file_name: f.name,
-          mime_type: f.type || null,
-          storage_path: path,
-          status: "uploaded",
-        })
-        .select(
-          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
-        )
-        .single();
-      if (insErr || !row) throw new Error(insErr?.message ?? "Insert failed");
-
-      createdRow = row as SourceDoc;
-      setDocs((d) => [createdRow!, ...d]);
-      setActiveDoc(createdRow);
-      toast.success("Uploaded. Parsing…");
-
-      // Parse server-side, with one retry on transient errors
-      let result = await parseDocumentFn({
-        data: { documentId: createdRow.id },
-      }).catch((err) => ({
+    setUploadProgress({ current: index, total, fileName: file.name, phase: "extracting" });
+    const args = {
+      classroomId,
+      fileName: file.name,
+      mimeType: file.type || null,
+      fileBase64,
+      sizeBytes: file.size,
+    };
+    let result = await parseDocumentFn({ data: args }).catch((err) => ({
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Parse error",
+    }));
+    if (!result.ok) {
+      // single retry on transient failure
+      await new Promise((r) => setTimeout(r, 600));
+      result = await parseDocumentFn({ data: args }).catch((err) => ({
         ok: false as const,
         error: err instanceof Error ? err.message : "Parse error",
       }));
-      if (!result.ok) {
-        await new Promise((r) => setTimeout(r, 800));
-        result = await parseDocumentFn({
-          data: { documentId: createdRow.id },
-        }).catch((err) => ({
-          ok: false as const,
-          error: err instanceof Error ? err.message : "Parse error",
-        }));
-      }
+    }
 
-      if (!result.ok) {
-        toast.error(`Parse failed: ${result.error}`);
-      } else {
-        toast.success(`Parsed ${result.pageCount} page(s).`);
+    setUploadProgress({ current: index, total, fileName: file.name, phase: "saving" });
+    if (!result.ok) {
+      toast.error(`${file.name}: ${result.error}`);
+      return;
+    }
+    toast.success(`${file.name}: extracted ${result.text.length.toLocaleString()} chars from ${result.pageCount} page(s).`);
+  };
+
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || !user || !classroomId) return;
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        await processFile(files[i], i + 1, files.length);
       }
       await reloadDocs(classroomId);
-      const { data: refreshed } = await supabase
+      // Auto-open the most recent parsed doc
+      const { data: latest } = await supabase
         .from("source_documents")
         .select(
-          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
+          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at",
         )
-        .eq("id", createdRow.id)
+        .eq("classroom_id", classroomId)
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
-      if (refreshed) setActiveDoc(refreshed as SourceDoc);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed");
+      if (latest) setActiveDoc(latest as SourceDoc);
     } finally {
-      setUploading(false);
+      setUploadProgress(null);
     }
   };
 
