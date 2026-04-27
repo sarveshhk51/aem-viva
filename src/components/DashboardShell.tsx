@@ -1,9 +1,11 @@
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, ChevronDown, LogOut, Menu, X } from "lucide-react";
+import { ChevronDown, LogOut, Menu, X } from "lucide-react";
 import { Logo } from "./Logo";
 import { Aurora } from "./Aurora";
+import { Avatar } from "./Avatar";
+import { NotificationBell } from "./NotificationBell";
 import { useAuth, displayName } from "@/lib/auth";
 
 export interface NavItem {
@@ -61,7 +63,6 @@ export function DashboardShell({ role, items, sections }: DashboardShellProps) {
 
   const name = displayName(profile, user.email);
   const email = profile?.email ?? user.email ?? "";
-  const initial = name.charAt(0).toUpperCase();
   const firstName = name.split(" ")[0];
 
   const handleSignOut = async () => {
@@ -129,9 +130,14 @@ export function DashboardShell({ role, items, sections }: DashboardShellProps) {
               onClick={() => setProfileOpen((v) => !v)}
               className="w-full flex items-center gap-3 p-2 rounded-2xl hover:bg-secondary/70 transition-all duration-200 group"
             >
-              <div className="relative h-9 w-9 rounded-full bg-[var(--gradient-primary)] flex items-center justify-center text-primary-foreground text-sm font-semibold shrink-0 shadow-soft group-hover:shadow-glow transition-shadow">
-                {initial}
-              </div>
+              <Avatar
+                name={name}
+                email={email}
+                src={profile?.avatar_url ?? null}
+                size={36}
+                className="group-hover:shadow-glow transition-shadow"
+              />
+              <span className="sr-only">Profile</span>
               <div className="min-w-0 flex-1 text-left">
                 <div className="text-sm font-semibold truncate">{name}</div>
                 <div className="text-xs text-muted-foreground truncate">{email}</div>
@@ -183,21 +189,17 @@ export function DashboardShell({ role, items, sections }: DashboardShellProps) {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              aria-label="Notifications"
-              className="relative h-10 w-10 rounded-xl flex items-center justify-center hover:bg-secondary/70 transition-colors group"
-            >
-              <Bell className="h-[18px] w-[18px] text-muted-foreground group-hover:text-foreground transition-colors" />
-              <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-destructive ring-2 ring-background animate-pulse" />
-            </button>
+            <NotificationBell />
             <div className="hidden sm:block text-right leading-tight">
               <div className="text-[11px] text-muted-foreground">Hello,</div>
               <div className="text-sm font-semibold truncate max-w-[160px]">{firstName}</div>
             </div>
-            <div className="h-9 w-9 rounded-full bg-[var(--gradient-primary)] flex items-center justify-center text-primary-foreground text-sm font-semibold shadow-soft">
-              {initial}
-            </div>
+            <Avatar
+              name={name}
+              email={email}
+              src={profile?.avatar_url ?? null}
+              size={36}
+            />
           </div>
         </div>
 
