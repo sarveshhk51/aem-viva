@@ -1011,8 +1011,16 @@ function TestPage() {
         <canvas ref={canvasRef} className="hidden" />
         <div className="px-3 py-1.5 text-[10px] text-muted-foreground flex items-center justify-between gap-1.5">
           <span className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
-            AI proctor
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                connState === "online"
+                  ? "bg-destructive animate-pulse"
+                  : connState === "offline"
+                    ? "bg-muted-foreground"
+                    : "bg-warning animate-pulse"
+              }`}
+            />
+            {connState === "online" ? "AI proctor" : connState === "offline" ? "Offline" : "Reconnecting"}
           </span>
           <span className="tabular-nums">
             <span className={phoneStrikes > 0 ? "text-destructive font-medium" : ""}>
@@ -1024,6 +1032,11 @@ function TestPage() {
             </span>
           </span>
         </div>
+        {attempt?.proctorConfig && (
+          <div className="px-3 pb-1.5 text-[9px] text-muted-foreground/70 font-mono text-center">
+            {attempt.proctorConfig.fps} fps · {attempt.proctorConfig.resize}px · conf {attempt.proctorConfig.confidence.toFixed(2)}
+          </div>
+        )}
       </div>
     </div>
   );
