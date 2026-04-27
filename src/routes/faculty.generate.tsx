@@ -587,15 +587,40 @@ function GeneratePage() {
               </div>
             ) : (
               <div className="divide-y divide-border max-h-[60vh] overflow-y-auto">
+                {/* Combined view entry */}
+                {combinedDocCount > 0 && (
+                  <button
+                    onClick={() => {
+                      setViewMode("combined");
+                      setActiveDoc(null);
+                      setEditText(combinedText);
+                    }}
+                    className={`w-full text-left px-4 py-3 hover:bg-secondary/50 transition-colors ${
+                      viewMode === "combined" ? "bg-secondary" : ""
+                    }`}
+                  >
+                    <div className="text-sm font-medium truncate flex items-center gap-2">
+                      <span className="inline-block h-2 w-2 rounded-full bg-primary" />
+                      All documents
+                    </div>
+                    <div className="mt-1 text-[10px] text-muted-foreground">
+                      Combined text · {combinedDocCount} file{combinedDocCount === 1 ? "" : "s"} ·{" "}
+                      {combinedText.length.toLocaleString()} chars
+                    </div>
+                  </button>
+                )}
                 {docs.map((d) => (
                   <div
                     key={d.id}
                     className={`group flex items-center gap-1 px-2 hover:bg-secondary/50 transition-colors ${
-                      activeDoc?.id === d.id ? "bg-secondary" : ""
+                      viewMode === "single" && activeDoc?.id === d.id ? "bg-secondary" : ""
                     }`}
                   >
                     <button
-                      onClick={() => setActiveDoc(d)}
+                      onClick={() => {
+                        setViewMode("single");
+                        setActiveDoc(d);
+                      }}
                       className="flex-1 min-w-0 text-left px-2 py-3"
                     >
                       <div className="text-sm font-medium truncate">
@@ -606,6 +631,11 @@ function GeneratePage() {
                         <span className="text-[10px] text-muted-foreground">
                           {timeAgo(d.created_at)}
                         </span>
+                        {d.parsed_text && (
+                          <span className="text-[10px] text-muted-foreground">
+                            · {d.parsed_text.length.toLocaleString()} chars
+                          </span>
+                        )}
                       </div>
                     </button>
                     <button
