@@ -92,13 +92,16 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
     const t0 = Date.now();
     const { supabase, userId } = context;
 
+    // Explicit role check — defense in depth on top of RLS.
+    await requireFacultyRole(userId);
+
     // Authorization: caller must own the classroom.
     const { data: cls, error: clsErr } = await supabase
       .from("classrooms")
       .select("id")
       .eq("id", data.classroomId)
       .maybeSingle();
-    if (clsErr) throw new Error(clsErr.message);
+    if (clsErr) safeFail("parseDocument.cls", clsErr, "Classroom lookup failed");
     if (!cls) throw new Error("Classroom not found or access denied");
 
     // Decode in-memory only. Never touch storage.
