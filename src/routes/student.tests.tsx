@@ -515,6 +515,18 @@ function TestPage() {
         .single();
       if (!attemptRow) throw new Error("Attempt not found");
 
+      // Load this test's proctor configuration (defaults applied if columns are null).
+      const { data: testRow } = await supabase
+        .from("tests")
+        .select("proctor_fps,proctor_resize,proctor_confidence")
+        .eq("id", test.id)
+        .single();
+      const proctorConfig: ProctorConfig = {
+        fps: Number(testRow?.proctor_fps ?? DEFAULT_PROCTOR_CONFIG.fps),
+        resize: Number(testRow?.proctor_resize ?? DEFAULT_PROCTOR_CONFIG.resize),
+        confidence: Number(testRow?.proctor_confidence ?? DEFAULT_PROCTOR_CONFIG.confidence),
+      };
+
       const { data: aqRows } = await supabase
         .from("attempt_questions")
         .select("id,order_index,question_id,transcript,ai_score,ai_feedback")
@@ -548,6 +560,7 @@ function TestPage() {
         duration_minutes: test.duration_minutes,
         title: test.title,
         questions,
+        proctorConfig,
       });
       setIdx(0);
       setPaused(false);
