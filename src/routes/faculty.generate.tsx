@@ -584,7 +584,7 @@ function GeneratePage() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void deleteDocument(d);
+                        setConfirmDeleteDocId(d.id);
                       }}
                       className="opacity-0 group-hover:opacity-100 h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all"
                       aria-label="Delete document"
