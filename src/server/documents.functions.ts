@@ -110,7 +110,16 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
         bytes.byteOffset,
         bytes.byteOffset + bytes.byteLength
       ) as ArrayBuffer;
-      const parsed = await parseDocument(buf, data.mimeType, data.fileName);
+      // 60s parsing timeout (DoS protection)
+      const parsed = await Promise.race([
+        parseDocument(buf, data.mimeType, data.fileName),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error("Parsing timed out after 60s. Try a smaller file.")),
+            60_000,
+          ),
+        ),
+      ]);
       const elapsed = Date.now() - t0;
 
       console.log(
@@ -120,20 +129,14 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
 
       // Validation: enough usable text?
       if (parsed.text.replace(/\s+/g, " ").trim().length < 200) {
+        const msg =
+          "We extracted very little text from this file. " +
+          "If it's a scanned PDF or image-only document, please upload a text-based version.";
         await supabaseAdmin
           .from("source_documents")
-          .update({
-            status: "failed",
-            error_message:
-              "Unable to extract enough text. Please upload a valid document.",
-          })
+          .update({ status: "failed", error_message: msg })
           .eq("id", documentId);
-        return {
-          ok: false as const,
-          documentId,
-          error:
-            "Unable to extract enough text. Please upload a valid document.",
-        };
+        return { ok: false as const, documentId, error: msg };
       }
 
       await supabaseAdmin
@@ -162,7 +165,11 @@ export const parseDocumentFn = createServerFn({ method: "POST" })
         elapsedMs: elapsed,
       };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Parsing failed";
+      const msg =
+        (e instanceof Error && e.message) ||
+        (typeof e === "string" && e) ||
+        "Parsing failed unexpectedly. Please try a different file.";
+      console.error(`[parseDocument] ${data.fileName} failed:`, e);
       await supabaseAdmin
         .from("source_documents")
         .update({ status: "failed", error_message: msg })
