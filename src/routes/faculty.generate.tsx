@@ -741,7 +741,7 @@ function GeneratePage() {
                                 updateQuestion(q.id, patch)
                               }
                               onSave={() => saveQuestion(q)}
-                              onDelete={() => deleteQuestion(q.id)}
+                              onDelete={() => setConfirmDeleteQId(q.id)}
                             />
                           ))}
                         </div>
