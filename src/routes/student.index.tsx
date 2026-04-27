@@ -180,6 +180,7 @@ function DashboardPage() {
                     <Mic className="h-3 w-3 text-primary" />
                     Viva Test
                   </span>
+                  <StatusPill status={statusOf(e)} />
                 </div>
                 <div className="p-5">
                   <p className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
