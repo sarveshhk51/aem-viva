@@ -25,7 +25,9 @@ import { useAuth } from "@/lib/auth";
 import {
   parseDocumentFn,
   generateQuestionsFn,
+  reparseDocumentFn,
 } from "@/server/documents.functions";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 export const Route = createFileRoute("/faculty/generate")({
   component: GeneratePage,
