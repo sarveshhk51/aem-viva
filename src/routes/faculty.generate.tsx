@@ -1096,6 +1096,52 @@ function QuestionEditor({
   );
 }
 
+interface SortableQuestionProps {
+  q: QuestionRow;
+  selected: boolean;
+  onToggleSelect: () => void;
+  onChange: (patch: Partial<QuestionRow>) => void;
+  onSave: () => void;
+  onDelete: () => void;
+}
+
+function SortableQuestion(props: SortableQuestionProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
+    useSortable({ id: props.q.id });
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.55 : 1,
+    zIndex: isDragging ? 20 : "auto",
+    boxShadow: isDragging ? "var(--shadow-elevated, 0 12px 32px rgba(0,0,0,0.18))" : undefined,
+  };
+  return (
+    <div ref={setNodeRef} style={style} className="relative bg-background">
+      <div className="flex items-stretch">
+        <button
+          type="button"
+          aria-label="Drag to reorder"
+          className="px-1.5 flex items-center text-muted-foreground/60 hover:text-foreground hover:bg-secondary/60 transition-colors cursor-grab active:cursor-grabbing touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-l-xl"
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
+        <div className="flex-1 min-w-0">
+          <QuestionEditor
+            q={props.q}
+            selected={props.selected}
+            onToggleSelect={props.onToggleSelect}
+            onChange={props.onChange}
+            onSave={props.onSave}
+            onDelete={props.onDelete}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function timeAgo(iso: string) {
   const diff = Date.now() - new Date(iso).getTime();
   const s = Math.floor(diff / 1000);
