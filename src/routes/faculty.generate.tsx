@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Trash2, GripVertical } from "lucide-react";
+import { Trash2, GripVertical, Plus, Sparkles, X } from "lucide-react";
 import {
   DndContext,
   PointerSensor,
@@ -22,10 +22,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import {
-  parseDocumentFn,
-  generateQuestionsFn,
-} from "@/server/documents.functions";
+import { generateQuestionsFromSyllabusFn } from "@/server/ai.functions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 export const Route = createFileRoute("/faculty/generate")({
@@ -33,8 +30,6 @@ export const Route = createFileRoute("/faculty/generate")({
 });
 
 type Difficulty = "easy" | "medium" | "hard";
-type QType = "mcq" | "descriptive";
-type DocStatus = "uploaded" | "parsing" | "parsed" | "failed";
 
 interface Classroom {
   id: string;
@@ -42,61 +37,33 @@ interface Classroom {
   code: string;
 }
 
-interface SourceDoc {
-  id: string;
-  classroom_id: string;
-  file_name: string;
-  mime_type: string | null;
-  status: DocStatus;
-  parsed_text: string | null;
-  error_message: string | null;
-  created_at: string;
-}
-
 interface QuestionRow {
   id: string;
   classroom_id: string;
-  source_document_id: string | null;
-  type: QType;
   difficulty: Difficulty;
   topic: string | null;
   prompt: string;
-  options: string[] | null;
-  correct_option_index: number | null;
   model_answer: string | null;
   max_marks: number;
   display_order: number;
 }
 
-const ACCEPT =
-  ".pdf,.pptx,.docx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const MAX_SIZE_MB = 25;
-
 const QUESTION_COLS =
-  "id,classroom_id,source_document_id,type,difficulty,topic,prompt,options,correct_option_index,model_answer,max_marks,display_order";
+  "id,classroom_id,difficulty,topic,prompt,model_answer,max_marks,display_order";
 
 function GeneratePage() {
   const { user } = useAuth();
   const [classrooms, setClassrooms] = useState<Classroom[]>([]);
   const [classroomId, setClassroomId] = useState<string>("");
-  const [docs, setDocs] = useState<SourceDoc[]>([]);
-  const [activeDoc, setActiveDoc] = useState<SourceDoc | null>(null);
   const [questions, setQuestions] = useState<QuestionRow[]>([]);
-  const [loadingDocs, setLoadingDocs] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{
-    current: number;
-    total: number;
-    fileName: string;
-    phase: "reading" | "extracting" | "saving";
-  } | null>(null);
-  const [generating, setGenerating] = useState(false);
-  const [editText, setEditText] = useState("");
-  const [viewMode, setViewMode] = useState<"single" | "combined">("single");
-  const [filterTopic, setFilterTopic] = useState<string>("all");
-  const [filterDiff, setFilterDiff] = useState<string>("all");
+  const [loading, setLoading] = useState(false);
 
-  // Confirm dialogs (replace native confirm())
-  const [confirmDeleteDocId, setConfirmDeleteDocId] = useState<string | null>(null);
+  // Syllabus inputs
+  const [topicsInput, setTopicsInput] = useState("");
+  const [notes, setNotes] = useState("");
+  const [count, setCount] = useState(50);
+  const [generating, setGenerating] = useState(false);
+
   const [confirmDeleteQId, setConfirmDeleteQId] = useState<string | null>(null);
 
   // Publish form
@@ -105,9 +72,6 @@ function GeneratePage() {
   const [testDesc, setTestDesc] = useState("");
   const [perStudent, setPerStudent] = useState(10);
   const [duration, setDuration] = useState(15);
-  const [proctorFps, setProctorFps] = useState(0.5);
-  const [proctorResize, setProctorResize] = useState(416);
-  const [proctorConfidence, setProctorConfidence] = useState(0.5);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
 
@@ -131,238 +95,59 @@ function GeneratePage() {
     };
   }, [user]);
 
-  // Load docs for classroom
-  const reloadDocs = useCallback(async (cid: string) => {
-    setLoadingDocs(true);
+  // Load questions for classroom
+  const reloadQuestions = useCallback(async (cid: string) => {
+    setLoading(true);
     const { data } = await supabase
-      .from("source_documents")
-      .select(
-        "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at"
-      )
+      .from("questions")
+      .select(QUESTION_COLS)
       .eq("classroom_id", cid)
-      .order("created_at", { ascending: false });
-    setDocs((data as SourceDoc[]) ?? []);
-    setLoadingDocs(false);
+      .order("display_order", { ascending: true })
+      .order("created_at", { ascending: true });
+    const rows = ((data ?? []) as unknown[]).map((r) => {
+      const row = r as Omit<QuestionRow, "max_marks" | "display_order"> & {
+        max_marks: number | string | null;
+        display_order: number | string | null;
+      };
+      return {
+        ...row,
+        max_marks: row.max_marks == null ? 10 : Number(row.max_marks),
+        display_order: row.display_order == null ? 0 : Number(row.display_order),
+      } as QuestionRow;
+    });
+    setQuestions(rows);
+    setSelectedIds(new Set(rows.map((q) => q.id)));
+    setLoading(false);
   }, []);
 
   useEffect(() => {
-    if (!classroomId) return;
-    void reloadDocs(classroomId);
-  }, [classroomId, reloadDocs]);
-
-  // Load questions for active doc
-  useEffect(() => {
-    if (!activeDoc) {
+    if (!classroomId) {
       setQuestions([]);
       return;
     }
-    setEditText(activeDoc.parsed_text ?? "");
-    let cancelled = false;
-    (async () => {
-      const { data } = await supabase
-        .from("questions")
-        .select(QUESTION_COLS)
-        .eq("source_document_id", activeDoc.id)
-        .order("display_order", { ascending: true })
-        .order("created_at", { ascending: true });
-      if (cancelled) return;
-      const rows = ((data ?? []) as unknown[]).map((r) => {
-        const row = r as Omit<QuestionRow, "options" | "max_marks" | "display_order"> & {
-          options: unknown;
-          max_marks: number | string | null;
-          display_order: number | string | null;
-        };
-        return {
-          ...row,
-          options: Array.isArray(row.options) ? (row.options as string[]) : null,
-          max_marks: row.max_marks == null ? 10 : Number(row.max_marks),
-          display_order: row.display_order == null ? 0 : Number(row.display_order),
-        } as QuestionRow;
-      });
-      setQuestions(rows);
-      setSelectedIds(new Set(rows.map((q) => q.id)));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeDoc]);
-
-  // Read a File as base64 (no data URL prefix). Uses FileReader so we don't
-  // block the main thread loading huge files into a string manually.
-  const fileToBase64 = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onerror = () => reject(new Error("Failed to read file"));
-      r.onload = () => {
-        const result = String(r.result ?? "");
-        const idx = result.indexOf(",");
-        resolve(idx >= 0 ? result.slice(idx + 1) : result);
-      };
-      r.readAsDataURL(file);
-    });
-
-  // Stream-style upload: send bytes directly to the server function which
-  // parses in-memory and never persists the original file.
-  const processFile = async (
-    file: File,
-    index: number,
-    total: number,
-  ): Promise<void> => {
-    if (!user || !classroomId) return;
-    if (file.size === 0) {
-      toast.error(`${file.name}: file is empty.`);
-      return;
-    }
-    if (file.size > MAX_SIZE_MB * 1024 * 1024) {
-      toast.error(`${file.name}: file too large (max ${MAX_SIZE_MB}MB).`);
-      return;
-    }
-    const lower = file.name.toLowerCase();
-    if (lower.endsWith(".ppt") && !lower.endsWith(".pptx")) {
-      toast.error(`${file.name}: legacy .ppt unsupported — re-save as .pptx.`);
-      return;
-    }
-    if (lower.endsWith(".doc") && !lower.endsWith(".docx")) {
-      toast.error(`${file.name}: legacy .doc unsupported — re-save as .docx.`);
-      return;
-    }
-    if (
-      !lower.endsWith(".pdf") &&
-      !lower.endsWith(".pptx") &&
-      !lower.endsWith(".docx")
-    ) {
-      toast.error(`${file.name}: please upload a PDF, PPTX, or DOCX file.`);
-      return;
-    }
-
-    setUploadProgress({ current: index, total, fileName: file.name, phase: "reading" });
-    let fileBase64: string;
-    try {
-      fileBase64 = await fileToBase64(file);
-    } catch {
-      toast.error(`${file.name}: could not read file.`);
-      return;
-    }
-
-    setUploadProgress({ current: index, total, fileName: file.name, phase: "extracting" });
-    const args = {
-      classroomId,
-      fileName: file.name,
-      mimeType: file.type || null,
-      fileBase64,
-      sizeBytes: file.size,
-    };
-    const extractError = (err: unknown): string => {
-      if (!err) return "Parsing failed. Please try a different file.";
-      if (err instanceof Error) return err.message || "Parsing failed.";
-      if (typeof err === "string") return err;
-      if (typeof err === "object") {
-        const o = err as { message?: unknown; error?: unknown };
-        if (typeof o.message === "string" && o.message) return o.message;
-        if (typeof o.error === "string" && o.error) return o.error;
-      }
-      return "Parsing failed. Please try a different file.";
-    };
-    let result = await parseDocumentFn({ data: args }).catch((err) => ({
-      ok: false as const,
-      error: extractError(err),
-    }));
-    if (!result.ok) {
-      // single retry on transient failure
-      await new Promise((r) => setTimeout(r, 600));
-      result = await parseDocumentFn({ data: args }).catch((err) => ({
-        ok: false as const,
-        error: extractError(err),
-      }));
-    }
-
-    setUploadProgress({ current: index, total, fileName: file.name, phase: "saving" });
-    if (!result.ok) {
-      toast.error(`${file.name}: ${result.error || "Parsing failed."}`);
-      return;
-    }
-    toast.success(`${file.name}: extracted ${result.text.length.toLocaleString()} chars from ${result.pageCount} page(s).`);
-  };
-
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (files.length === 0 || !user || !classroomId) return;
-
-    try {
-      for (let i = 0; i < files.length; i++) {
-        await processFile(files[i], i + 1, files.length);
-      }
-      await reloadDocs(classroomId);
-      // Auto-open the most recent parsed doc
-      const { data: latest } = await supabase
-        .from("source_documents")
-        .select(
-          "id,classroom_id,file_name,mime_type,status,parsed_text,error_message,created_at",
-        )
-        .eq("classroom_id", classroomId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (latest) setActiveDoc(latest as SourceDoc);
-    } finally {
-      setUploadProgress(null);
-    }
-  };
+    void reloadQuestions(classroomId);
+  }, [classroomId, reloadQuestions]);
 
   const generate = async () => {
     if (!classroomId) return;
-    if ((editText?.trim().length ?? 0) < 200) {
-      toast.error("Need at least 200 characters of source text.");
-      return;
-    }
-    // In combined mode, attach generated questions to the most recent parsed doc.
-    const targetDoc =
-      viewMode === "combined"
-        ? docs.find((d) => d.status === "parsed" && d.parsed_text)
-        : activeDoc;
-    if (!targetDoc) {
-      toast.error("Select a parsed document first.");
+    const topics = topicsInput
+      .split(/[,\n]/)
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0);
+    if (topics.length === 0) {
+      toast.error("Add at least one syllabus topic.");
       return;
     }
     setGenerating(true);
     try {
-      const res = await generateQuestionsFn({
-        data: {
-          classroomId,
-          documentId: targetDoc.id,
-          sourceText: editText,
-          count: 50,
-        },
+      const res = await generateQuestionsFromSyllabusFn({
+        data: { classroomId, topics, notes, count },
       });
       if (!res.ok) {
         toast.error(res.error);
       } else {
         toast.success(`Generated ${res.insertedCount} questions.`);
-        // reload
-        const { data } = await supabase
-          .from("questions")
-          .select(QUESTION_COLS)
-          .eq("source_document_id", targetDoc.id)
-          .order("display_order", { ascending: true })
-          .order("created_at", { ascending: true });
-        const rows = ((data ?? []) as unknown[]).map((r) => {
-          const row = r as Omit<QuestionRow, "options" | "max_marks" | "display_order"> & {
-            options: unknown;
-            max_marks: number | string | null;
-            display_order: number | string | null;
-          };
-          return {
-            ...row,
-            options: Array.isArray(row.options)
-              ? (row.options as string[])
-              : null,
-            max_marks: row.max_marks == null ? 10 : Number(row.max_marks),
-            display_order: row.display_order == null ? 0 : Number(row.display_order),
-          } as QuestionRow;
-        });
-        setQuestions(rows);
-        setSelectedIds(new Set(rows.map((q) => q.id)));
+        await reloadQuestions(classroomId);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Generation failed");
@@ -384,17 +169,12 @@ function GeneratePage() {
         prompt: q.prompt,
         topic: q.topic,
         difficulty: q.difficulty,
-        options: q.options,
-        correct_option_index: q.correct_option_index,
         model_answer: q.model_answer,
         max_marks: q.max_marks,
       })
       .eq("id", q.id);
-    if (error) {
-      toast.error(error.message);
-    } else {
-      toast.success("Saved.");
-    }
+    if (error) toast.error(error.message);
+    else toast.success("Saved.");
   };
 
   const performDeleteQuestion = async (id: string) => {
@@ -412,20 +192,30 @@ function GeneratePage() {
     }
   };
 
-  const performDeleteDocument = async (doc: SourceDoc) => {
-    // Questions reference the doc (no cascade) — clear them first.
-    await supabase.from("questions").delete().eq("source_document_id", doc.id);
-    const { error } = await supabase
-      .from("source_documents")
-      .delete()
-      .eq("id", doc.id);
-    if (error) {
-      toast.error(error.message);
+  const addBlankQuestion = async (difficulty: Difficulty) => {
+    if (!classroomId || !user) return;
+    const maxOrder = questions.reduce((m, q) => Math.max(m, q.display_order), 0);
+    const { data, error } = await supabase
+      .from("questions")
+      .insert({
+        classroom_id: classroomId,
+        created_by: user.id,
+        type: "descriptive",
+        difficulty,
+        topic: "",
+        prompt: "New question — click to edit",
+        model_answer: "",
+        display_order: maxOrder + 1,
+      })
+      .select(QUESTION_COLS)
+      .single();
+    if (error || !data) {
+      toast.error(error?.message ?? "Could not add question.");
       return;
     }
-    setDocs((d) => d.filter((x) => x.id !== doc.id));
-    if (activeDoc?.id === doc.id) setActiveDoc(null);
-    toast.success("Document deleted.");
+    const q = data as unknown as QuestionRow;
+    setQuestions((qs) => [...qs, { ...q, max_marks: Number(q.max_marks ?? 10) }]);
+    setSelectedIds((s) => new Set(s).add(q.id));
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -439,7 +229,6 @@ function GeneratePage() {
         ...q,
         display_order: i + 1,
       }));
-      // Persist new ordering (fire-and-forget; UI already reflects it)
       void Promise.all(
         next.map((q) =>
           supabase
@@ -465,38 +254,11 @@ function GeneratePage() {
       return n;
     });
 
-  const topics = useMemo(() => {
-    const s = new Set<string>();
-    questions.forEach((q) => q.topic && s.add(q.topic));
-    return Array.from(s);
+  const grouped = useMemo(() => {
+    const g: Record<Difficulty, QuestionRow[]> = { easy: [], medium: [], hard: [] };
+    questions.forEach((q) => g[q.difficulty].push(q));
+    return g;
   }, [questions]);
-
-  // Combined text from all parsed documents, with filename headers.
-  // Deleting a doc naturally removes only its segment because this is derived.
-  const combinedText = useMemo(() => {
-    return docs
-      .filter((d) => d.status === "parsed" && d.parsed_text)
-      .map(
-        (d) =>
-          `===== ${d.file_name} =====\n${(d.parsed_text ?? "").trim()}`,
-      )
-      .join("\n\n");
-  }, [docs]);
-
-  const combinedDocCount = useMemo(
-    () => docs.filter((d) => d.status === "parsed" && d.parsed_text).length,
-    [docs],
-  );
-
-  const filtered = useMemo(
-    () =>
-      questions.filter(
-        (q) =>
-          (filterTopic === "all" || q.topic === filterTopic) &&
-          (filterDiff === "all" || q.difficulty === filterDiff)
-      ),
-    [questions, filterTopic, filterDiff]
-  );
 
   const publishTest = async () => {
     if (!classroomId) return;
@@ -519,9 +281,6 @@ function GeneratePage() {
       pool_question_ids: ids,
       questions_per_student: perStudent,
       duration_minutes: duration,
-      proctor_fps: proctorFps,
-      proctor_resize: proctorResize,
-      proctor_confidence: proctorConfidence,
       status: "published",
     });
     setPublishing(false);
@@ -541,39 +300,21 @@ function GeneratePage() {
         <div>
           <p className="text-sm text-muted-foreground">AI question studio</p>
           <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight">
-            Upload, generate, publish
+            Syllabus → questions → publish
           </h1>
         </div>
-        <div className="flex items-center gap-2">
-          <select
-            value={classroomId}
-            onChange={(e) => {
-              setClassroomId(e.target.value);
-              setActiveDoc(null);
-            }}
-            className="px-4 py-2.5 rounded-xl bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-          >
-            {classrooms.length === 0 && <option value="">No classrooms</option>}
-            {classrooms.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.code})
-              </option>
-            ))}
-          </select>
-          <label className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 cursor-pointer">
-            <input
-              type="file"
-              multiple
-              className="hidden"
-              accept={ACCEPT}
-              onChange={onFile}
-              disabled={!!uploadProgress || !classroomId}
-            />
-            {uploadProgress
-              ? `Processing ${uploadProgress.current}/${uploadProgress.total}…`
-              : "+ Upload PDF / PPTX / DOCX"}
-          </label>
-        </div>
+        <select
+          value={classroomId}
+          onChange={(e) => setClassroomId(e.target.value)}
+          className="px-4 py-2.5 rounded-xl bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+        >
+          {classrooms.length === 0 && <option value="">No classrooms</option>}
+          {classrooms.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name} ({c.code})
+            </option>
+          ))}
+        </select>
       </header>
 
       {classrooms.length === 0 ? (
@@ -581,333 +322,135 @@ function GeneratePage() {
           Create a classroom first from the Overview page.
         </div>
       ) : (
-        <div className="grid lg:grid-cols-[280px_minmax(0,1fr)] gap-6">
-          {/* Document list */}
-          <aside className="rounded-3xl bg-background border border-border overflow-hidden">
-            <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-              <h2 className="font-display text-sm font-semibold">Documents</h2>
-              <span className="text-xs text-muted-foreground">{docs.length}</span>
+        <>
+          {/* Syllabus input */}
+          <div className="rounded-3xl bg-background border border-border p-6 space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
+                Syllabus topics
+              </label>
+              <input
+                value={topicsInput}
+                onChange={(e) => setTopicsInput(e.target.value)}
+                placeholder="e.g. Backpropagation, Recurrent Networks, Attention Mechanism"
+                className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+              />
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                Separate topics with commas or new lines.
+              </p>
             </div>
-            {loadingDocs ? (
-              <div className="px-4 py-6 text-xs text-muted-foreground">Loading…</div>
-            ) : docs.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-                No documents yet. Upload to begin.
-              </div>
-            ) : (
-              <div className="divide-y divide-border max-h-[60vh] overflow-y-auto">
-                {/* Combined view entry */}
-                {combinedDocCount > 0 && (
-                  <button
-                    onClick={() => {
-                      setViewMode("combined");
-                      setActiveDoc(null);
-                      setEditText(combinedText);
-                    }}
-                    className={`w-full text-left px-4 py-3 hover:bg-secondary/50 transition-colors ${
-                      viewMode === "combined" ? "bg-secondary" : ""
-                    }`}
-                  >
-                    <div className="text-sm font-medium truncate flex items-center gap-2">
-                      <span className="inline-block h-2 w-2 rounded-full bg-primary" />
-                      All documents
-                    </div>
-                    <div className="mt-1 text-[10px] text-muted-foreground">
-                      Combined text · {combinedDocCount} file{combinedDocCount === 1 ? "" : "s"} ·{" "}
-                      {combinedText.length.toLocaleString()} chars
-                    </div>
-                  </button>
-                )}
-                {docs.map((d) => (
-                  <div
-                    key={d.id}
-                    className={`group flex items-center gap-1 px-2 hover:bg-secondary/50 transition-colors ${
-                      viewMode === "single" && activeDoc?.id === d.id ? "bg-secondary" : ""
-                    }`}
-                  >
-                    <button
-                      onClick={() => {
-                        setViewMode("single");
-                        setActiveDoc(d);
-                      }}
-                      className="flex-1 min-w-0 text-left px-2 py-3"
-                    >
-                      <div className="text-sm font-medium truncate">
-                        {d.file_name}
-                      </div>
-                      <div className="mt-1 flex items-center gap-2">
-                        <StatusPill status={d.status} />
-                        <span className="text-[10px] text-muted-foreground">
-                          {timeAgo(d.created_at)}
-                        </span>
-                        {d.parsed_text && (
-                          <span className="text-[10px] text-muted-foreground">
-                            · {d.parsed_text.length.toLocaleString()} chars
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setConfirmDeleteDocId(d.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all"
-                      aria-label="Delete document"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </aside>
-
-          {/* Editor / generator */}
-          <section className="space-y-6 min-w-0">
-            {viewMode === "combined" ? (
-              <div className="rounded-3xl bg-background border border-border p-6 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="font-display font-semibold flex items-center gap-2">
-                      <span className="inline-block h-2 w-2 rounded-full bg-primary" />
-                      Combined source text
-                    </h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Aggregated from {combinedDocCount} parsed file
-                      {combinedDocCount === 1 ? "" : "s"} · deleting any file
-                      removes only its segment.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditText(combinedText)}
-                      className="text-xs font-medium px-3 py-1.5 rounded-lg bg-secondary hover:bg-secondary/70 text-secondary-foreground"
-                    >
-                      Reset to combined
-                    </button>
-                    <button
-                      onClick={generate}
-                      disabled={generating || combinedDocCount === 0}
-                      className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
-                    >
-                      {generating ? "Generating…" : "✨ Generate 50 questions"}
-                    </button>
-                  </div>
-                </div>
-
-                {combinedDocCount === 0 ? (
-                  <div className="text-sm text-muted-foreground py-8 text-center">
-                    No parsed documents yet. Upload PDF, PPTX, or DOCX files.
-                  </div>
+            <div>
+              <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
+                Additional notes (optional)
+              </label>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={4}
+                placeholder="Focus areas, depth, year/semester context, examples to emphasize…"
+                className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-sm">
+                <span className="text-muted-foreground">Generate</span>
+                <input
+                  type="number"
+                  min={5}
+                  max={60}
+                  value={count}
+                  onChange={(e) =>
+                    setCount(Math.min(60, Math.max(5, Number(e.target.value) || 50)))
+                  }
+                  className="w-20 px-3 py-1.5 rounded-lg bg-surface border border-border text-sm"
+                />
+                <span className="text-muted-foreground">questions</span>
+              </label>
+              <button
+                onClick={generate}
+                disabled={generating}
+                className="inline-flex items-center gap-2 text-sm font-medium px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+              >
+                {generating ? (
+                  <>
+                    <span className="inline-block h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
+                    Generating…
+                  </>
                 ) : (
                   <>
-                    <div className="flex flex-wrap gap-2">
-                      {docs
-                        .filter((d) => d.status === "parsed" && d.parsed_text)
-                        .map((d) => (
-                          <span
-                            key={d.id}
-                            className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full bg-secondary text-secondary-foreground"
-                          >
-                            <span className="truncate max-w-[180px]">{d.file_name}</span>
-                            <span className="text-muted-foreground">
-                              {(d.parsed_text ?? "").length.toLocaleString()}
-                            </span>
-                          </span>
-                        ))}
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-2">
-                        Combined extracted text (editable — refine before generating)
-                      </label>
-                      <textarea
-                        value={editText}
-                        onChange={(e) => setEditText(e.target.value)}
-                        rows={16}
-                        placeholder="Combined text will appear here…"
-                        className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-sm font-mono leading-relaxed focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-                      />
-                      <div className="mt-1.5 text-xs text-muted-foreground">
-                        {editText.length.toLocaleString()} characters
-                      </div>
-                    </div>
+                    <Sparkles className="h-4 w-4" />
+                    Generate questions
                   </>
                 )}
-              </div>
-            ) : !activeDoc ? (
-              <div className="rounded-3xl bg-background border border-border p-12 text-center">
-                <div className="mx-auto h-14 w-14 rounded-2xl bg-accent text-accent-foreground flex items-center justify-center mb-4">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-                    <path
-                      d="M12 3v12m0-12l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </div>
-                <h3 className="font-display font-semibold text-lg">
-                  Upload study material to begin
-                </h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  PDF, PPTX, or DOCX · we extract the text on the server, then
-                  generate ~50 questions with AI.
+              </button>
+            </div>
+          </div>
+
+          {/* Questions grouped by difficulty */}
+          {loading ? (
+            <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
+              Loading…
+            </div>
+          ) : questions.length === 0 ? (
+            <div className="rounded-3xl bg-background border border-border p-12 text-center">
+              <p className="text-sm text-muted-foreground">
+                No questions yet. Enter syllabus topics above and click Generate.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-muted-foreground">
+                  <span className="font-medium text-foreground">
+                    {selectedIds.size}
+                  </span>{" "}
+                  of {questions.length} selected for the test pool
                 </p>
+                <button
+                  onClick={() => setShowPublish(true)}
+                  className="text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
+                >
+                  Publish test →
+                </button>
               </div>
-            ) : (
-              <>
-                <div className="rounded-3xl bg-background border border-border p-6 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="font-display font-semibold truncate">
-                        {activeDoc.file_name}
-                      </h2>
-                      <div className="mt-1 flex items-center gap-2 flex-wrap">
-                        <StatusPill status={activeDoc.status} />
-                        <span className="text-[11px] text-muted-foreground">
-                          {(activeDoc.parsed_text ?? "").length.toLocaleString()} chars
-                        </span>
-                        {activeDoc.error_message && (
-                          <span className="text-xs text-destructive">
-                            {activeDoc.error_message}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      onClick={generate}
-                      disabled={
-                        generating ||
-                        activeDoc.status === "parsing" ||
-                        activeDoc.status === "failed"
-                      }
-                      className="inline-flex items-center gap-2 text-sm font-medium px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
-                    >
-                      {generating ? (
-                        <>
-                          <span className="inline-block h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
-                          Generating…
-                        </>
-                      ) : (
-                        <>✨ Generate 50 questions</>
-                      )}
-                    </button>
-                  </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-2">
-                      Extracted source text from{" "}
-                      <span className="font-semibold text-foreground">
-                        {activeDoc.file_name}
-                      </span>{" "}
-                      (editable — refine before generating)
-                    </label>
-                    <textarea
-                      value={editText}
-                      onChange={(e) => setEditText(e.target.value)}
-                      rows={10}
-                      placeholder="Parsed text will appear here…"
-                      className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-sm font-mono leading-relaxed focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleDragEnd}
+              >
+                <SortableContext
+                  items={questions.map((q) => q.id)}
+                  strategy={verticalListSortingStrategy}
+                >
+                  {(["easy", "medium", "hard"] as Difficulty[]).map((diff) => (
+                    <DifficultyGroup
+                      key={diff}
+                      difficulty={diff}
+                      questions={grouped[diff]}
+                      selectedIds={selectedIds}
+                      onToggleSelect={toggleSelect}
+                      onUpdate={updateQuestion}
+                      onSave={saveQuestion}
+                      onDelete={(id) => setConfirmDeleteQId(id)}
+                      onAdd={() => addBlankQuestion(diff)}
                     />
-                    <div className="mt-1.5 text-xs text-muted-foreground">
-                      {editText.length.toLocaleString()} characters
-                    </div>
-                  </div>
-                </div>
-
-                {/* Questions */}
-                {questions.length > 0 && (
-                  <div className="rounded-3xl bg-background border border-border overflow-hidden">
-                    <div className="px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h2 className="font-display font-semibold">
-                          Question pool
-                        </h2>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          <span className="font-medium text-foreground">
-                            {selectedIds.size}
-                          </span>{" "}
-                          of {questions.length} selected for the test pool
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          value={filterTopic}
-                          onChange={(e) => setFilterTopic(e.target.value)}
-                          className="text-xs px-3 py-2 rounded-lg bg-surface border border-border"
-                        >
-                          <option value="all">All topics</option>
-                          {topics.map((t) => (
-                            <option key={t} value={t}>
-                              {t}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={filterDiff}
-                          onChange={(e) => setFilterDiff(e.target.value)}
-                          className="text-xs px-3 py-2 rounded-lg bg-surface border border-border"
-                        >
-                          <option value="all">All difficulty</option>
-                          <option value="easy">Easy</option>
-                          <option value="medium">Medium</option>
-                          <option value="hard">Hard</option>
-                        </select>
-                        <button
-                          onClick={() => setShowPublish(true)}
-                          className="text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
-                        >
-                          Publish test →
-                        </button>
-                      </div>
-                    </div>
-
-                    <DndContext
-                      sensors={sensors}
-                      collisionDetection={closestCenter}
-                      onDragEnd={handleDragEnd}
-                    >
-                      <SortableContext
-                        items={filtered.map((q) => q.id)}
-                        strategy={verticalListSortingStrategy}
-                      >
-                        <div className="divide-y divide-border">
-                          {filtered.map((q) => (
-                            <SortableQuestion
-                              key={q.id}
-                              q={q}
-                              selected={selectedIds.has(q.id)}
-                              onToggleSelect={() => toggleSelect(q.id)}
-                              onChange={(patch: Partial<QuestionRow>) =>
-                                updateQuestion(q.id, patch)
-                              }
-                              onSave={() => saveQuestion(q)}
-                              onDelete={() => setConfirmDeleteQId(q.id)}
-                            />
-                          ))}
-                        </div>
-                      </SortableContext>
-                    </DndContext>
-                  </div>
-                )}
-              </>
-            )}
-          </section>
-        </div>
+                  ))}
+                </SortableContext>
+              </DndContext>
+            </div>
+          )}
+        </>
       )}
 
-      {/* Publish wizard */}
+      {/* Publish modal */}
       <AnimatePresence>
         {showPublish && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
             onClick={() => setShowPublish(false)}
           >
             <motion.div
@@ -915,124 +458,68 @@ function GeneratePage() {
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg rounded-3xl bg-background border border-border p-6 shadow-elevated"
+              className="bg-background rounded-3xl border border-border shadow-elevated w-full max-w-lg p-6"
             >
-              <h3 className="font-display text-xl font-semibold tracking-tight">
-                Publish test
-              </h3>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Each student receives a unique randomized subset.
-              </p>
-              <div className="mt-5 space-y-4">
-                <div>
-                  <label className="block text-xs font-medium mb-1.5">
-                    Title
-                  </label>
-                  <input
-                    value={testTitle}
-                    onChange={(e) => setTestTitle(e.target.value)}
-                    placeholder="e.g. Neural Networks · Viva 01"
-                    className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium mb-1.5">
-                    Description (optional)
-                  </label>
-                  <input
-                    value={testDesc}
-                    onChange={(e) => setTestDesc(e.target.value)}
-                    placeholder="Short description"
-                    className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-                  />
-                </div>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-display text-xl font-semibold">Publish test</h3>
+                <button
+                  onClick={() => setShowPublish(false)}
+                  className="h-8 w-8 rounded-lg hover:bg-secondary flex items-center justify-center"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="space-y-3">
+                <input
+                  value={testTitle}
+                  onChange={(e) => setTestTitle(e.target.value)}
+                  placeholder="Test title"
+                  className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm"
+                />
+                <textarea
+                  value={testDesc}
+                  onChange={(e) => setTestDesc(e.target.value)}
+                  placeholder="Description (optional)"
+                  rows={2}
+                  className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm"
+                />
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium mb-1.5">
-                      Pool size
-                    </label>
-                    <div className="px-4 py-2.5 rounded-xl bg-secondary text-sm font-mono">
-                      {selectedIds.size} questions
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1.5">
-                      Per student
-                    </label>
+                  <label className="block">
+                    <span className="block text-xs text-muted-foreground mb-1">
+                      Questions per student
+                    </span>
                     <input
                       type="number"
                       min={1}
-                      max={50}
+                      max={selectedIds.size}
                       value={perStudent}
                       onChange={(e) =>
-                        setPerStudent(
-                          Math.min(50, Math.max(1, Number(e.target.value) || 1))
-                        )
+                        setPerStudent(Math.max(1, Number(e.target.value) || 1))
                       }
-                      className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                      className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
                     />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-xs font-medium mb-1.5">
+                  </label>
+                  <label className="block">
+                    <span className="block text-xs text-muted-foreground mb-1">
                       Duration (minutes)
-                    </label>
+                    </span>
                     <input
                       type="number"
                       min={1}
                       max={180}
                       value={duration}
                       onChange={(e) =>
-                        setDuration(
-                          Math.min(
-                            180,
-                            Math.max(1, Number(e.target.value) || 1)
-                          )
-                        )
+                        setDuration(Math.max(1, Number(e.target.value) || 15))
                       }
-                      className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                      className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
                     />
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-border p-3 space-y-2.5 bg-secondary/40">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold">Proctor sampling</span>
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      {proctorFps} fps · {proctorResize}px · {proctorConfidence.toFixed(2)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="block">
-                      <span className="block text-[10px] text-muted-foreground mb-1">FPS</span>
-                      <input type="number" min={0.2} max={2} step={0.1}
-                        value={proctorFps}
-                        onChange={(e) => setProctorFps(Math.min(2, Math.max(0.2, Number(e.target.value) || 0.5)))}
-                        className="w-full px-2 py-1.5 rounded-lg bg-background border border-border text-xs"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="block text-[10px] text-muted-foreground mb-1">Resize</span>
-                      <input type="number" min={224} max={640} step={32}
-                        value={proctorResize}
-                        onChange={(e) => setProctorResize(Math.min(640, Math.max(224, Number(e.target.value) || 416)))}
-                        className="w-full px-2 py-1.5 rounded-lg bg-background border border-border text-xs"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="block text-[10px] text-muted-foreground mb-1">Confidence</span>
-                      <input type="number" min={0.3} max={0.9} step={0.05}
-                        value={proctorConfidence}
-                        onChange={(e) => setProctorConfidence(Math.min(0.9, Math.max(0.3, Number(e.target.value) || 0.5)))}
-                        className="w-full px-2 py-1.5 rounded-lg bg-background border border-border text-xs"
-                      />
-                    </label>
-                  </div>
+                  </label>
                 </div>
               </div>
               <div className="mt-6 flex justify-end gap-2">
                 <button
                   onClick={() => setShowPublish(false)}
-                  className="text-sm font-medium px-4 py-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary"
+                  className="text-sm font-medium px-4 py-2 rounded-xl text-muted-foreground hover:bg-secondary"
                 >
                   Cancel
                 </button>
@@ -1049,23 +536,6 @@ function GeneratePage() {
         )}
       </AnimatePresence>
 
-      {/* Confirm: delete document */}
-      <ConfirmDialog
-        open={!!confirmDeleteDocId}
-        title="Delete this document?"
-        description="The extracted text and all generated questions will be permanently removed."
-        confirmLabel="Delete"
-        destructive
-        onCancel={() => setConfirmDeleteDocId(null)}
-        onConfirm={() => {
-          const id = confirmDeleteDocId;
-          setConfirmDeleteDocId(null);
-          const doc = docs.find((x) => x.id === id);
-          if (doc) void performDeleteDocument(doc);
-        }}
-      />
-
-      {/* Confirm: delete question */}
       <ConfirmDialog
         open={!!confirmDeleteQId}
         title="Delete this question?"
@@ -1079,51 +549,74 @@ function GeneratePage() {
           if (id) void performDeleteQuestion(id);
         }}
       />
-
-      {/* Upload / extracting overlay */}
-      <AnimatePresence>
-        {uploadProgress && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className="fixed bottom-6 right-6 z-40 rounded-2xl bg-background border border-border shadow-elevated p-4 w-80"
-          >
-            <div className="flex items-center gap-3">
-              <span className="inline-block h-5 w-5 rounded-full border-2 border-foreground/20 border-t-foreground animate-spin" />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium truncate">
-                  {uploadProgress.fileName}
-                </div>
-                <div className="text-xs text-muted-foreground capitalize">
-                  {uploadProgress.phase === "reading" && "Reading file…"}
-                  {uploadProgress.phase === "extracting" && "Extracting text…"}
-                  {uploadProgress.phase === "saving" && "Saving extracted text…"}
-                  {" · "}
-                  {uploadProgress.current}/{uploadProgress.total}
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
 
-function StatusPill({ status }: { status: DocStatus }) {
-  const styles: Record<DocStatus, string> = {
-    uploaded: "bg-secondary text-muted-foreground",
-    parsing: "bg-warning/20 text-warning-foreground",
-    parsed: "bg-success/15 text-success",
-    failed: "bg-destructive/15 text-destructive",
+function DifficultyGroup({
+  difficulty,
+  questions,
+  selectedIds,
+  onToggleSelect,
+  onUpdate,
+  onSave,
+  onDelete,
+  onAdd,
+}: {
+  difficulty: Difficulty;
+  questions: QuestionRow[];
+  selectedIds: Set<string>;
+  onToggleSelect: (id: string) => void;
+  onUpdate: (id: string, patch: Partial<QuestionRow>) => void;
+  onSave: (q: QuestionRow) => void;
+  onDelete: (id: string) => void;
+  onAdd: () => void;
+}) {
+  const styles: Record<Difficulty, string> = {
+    easy: "bg-success/15 text-success",
+    medium: "bg-warning/20 text-warning-foreground",
+    hard: "bg-destructive/15 text-destructive",
   };
   return (
-    <span
-      className={`text-[10px] uppercase tracking-wide font-semibold px-2 py-0.5 rounded-full ${styles[status]}`}
-    >
-      {status}
-    </span>
+    <div className="rounded-3xl bg-background border border-border overflow-hidden">
+      <div className="px-6 py-4 border-b border-border flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <span
+            className={`text-xs uppercase tracking-wider font-semibold px-3 py-1 rounded-full ${styles[difficulty]}`}
+          >
+            {difficulty}
+          </span>
+          <span className="text-sm text-muted-foreground">
+            {questions.length} question{questions.length === 1 ? "" : "s"}
+          </span>
+        </div>
+        <button
+          onClick={onAdd}
+          className="inline-flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-lg bg-secondary hover:bg-secondary/70"
+        >
+          <Plus className="h-3.5 w-3.5" /> Add
+        </button>
+      </div>
+      {questions.length === 0 ? (
+        <div className="px-6 py-8 text-center text-xs text-muted-foreground">
+          No {difficulty} questions yet.
+        </div>
+      ) : (
+        <div className="divide-y divide-border">
+          {questions.map((q) => (
+            <SortableQuestion
+              key={q.id}
+              q={q}
+              selected={selectedIds.has(q.id)}
+              onToggleSelect={() => onToggleSelect(q.id)}
+              onChange={(patch) => onUpdate(q.id, patch)}
+              onSave={() => onSave(q)}
+              onDelete={() => onDelete(q.id)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1143,12 +636,6 @@ function QuestionEditor({
   onDelete: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const diffStyles: Record<Difficulty, string> = {
-    easy: "bg-success/15 text-success",
-    medium: "bg-warning/20 text-warning-foreground",
-    hard: "bg-destructive/15 text-destructive",
-  };
-
   return (
     <div className="px-6 py-4">
       <div className="flex items-start gap-3">
@@ -1173,19 +660,10 @@ function QuestionEditor({
             </svg>
           )}
         </button>
-
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-2 flex-wrap">
             <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-accent text-accent-foreground">
-              {q.topic ?? "—"}
-            </span>
-            <span
-              className={`text-xs font-medium px-2 py-0.5 rounded-full ${diffStyles[q.difficulty]}`}
-            >
-              {q.difficulty}
-            </span>
-            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-secondary text-muted-foreground uppercase tracking-wide">
-              {q.type}
+              {q.topic || "—"}
             </span>
             <button
               onClick={() => setOpen((v) => !v)}
@@ -1193,41 +671,37 @@ function QuestionEditor({
             >
               {open ? "Collapse" : "Edit"}
             </button>
+            <button
+              onClick={onDelete}
+              className="text-xs text-destructive hover:bg-destructive/10 px-2 py-0.5 rounded"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           </div>
           <p className="text-sm font-medium text-foreground">{q.prompt}</p>
 
-          {open && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              className="mt-4 space-y-3"
-            >
-              <div>
-                <label className="block text-xs font-medium mb-1.5">
-                  Question
-                </label>
+          <AnimatePresence>
+            {open && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mt-4 space-y-3 overflow-hidden"
+              >
                 <textarea
                   value={q.prompt}
                   onChange={(e) => onChange({ prompt: e.target.value })}
                   rows={2}
-                  className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                  placeholder="Question"
+                  className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
                 />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium mb-1.5">
-                    Topic
-                  </label>
+                <div className="grid grid-cols-2 gap-3">
                   <input
                     value={q.topic ?? ""}
                     onChange={(e) => onChange({ topic: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                    placeholder="Topic"
+                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
                   />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium mb-1.5">
-                    Difficulty
-                  </label>
                   <select
                     value={q.difficulty}
                     onChange={(e) =>
@@ -1240,108 +714,38 @@ function QuestionEditor({
                     <option value="hard">Hard</option>
                   </select>
                 </div>
-              </div>
-
-              {q.type === "mcq" && q.options && (
-                <div>
-                  <label className="block text-xs font-medium mb-1.5">
-                    Options (mark correct)
-                  </label>
-                  <div className="space-y-2">
-                    {q.options.map((o, i) => (
-                      <div key={i} className="flex items-center gap-2">
-                        <button
-                          onClick={() => onChange({ correct_option_index: i })}
-                          className={`h-7 w-7 rounded-lg flex items-center justify-center text-xs font-mono font-semibold flex-shrink-0 ${
-                            q.correct_option_index === i
-                              ? "bg-success text-success-foreground"
-                              : "bg-secondary text-foreground"
-                          }`}
-                        >
-                          {String.fromCharCode(65 + i)}
-                        </button>
-                        <input
-                          value={o}
-                          onChange={(e) => {
-                            const next = [...(q.options ?? [])];
-                            next[i] = e.target.value;
-                            onChange({ options: next });
-                          }}
-                          className="flex-1 px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-                        />
-                      </div>
-                    ))}
-                  </div>
+                <textarea
+                  value={q.model_answer ?? ""}
+                  onChange={(e) => onChange({ model_answer: e.target.value })}
+                  rows={2}
+                  placeholder="Model answer"
+                  className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
+                />
+                <div className="flex justify-end">
+                  <button
+                    onClick={onSave}
+                    className="text-xs font-medium px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground hover:opacity-90"
+                  >
+                    Save changes
+                  </button>
                 </div>
-              )}
-
-              <div className="grid grid-cols-[1fr_120px] gap-3">
-                <div>
-                  <label className="block text-xs font-medium mb-1.5">
-                    Model answer
-                  </label>
-                  <textarea
-                    value={q.model_answer ?? ""}
-                    onChange={(e) => onChange({ model_answer: e.target.value })}
-                    rows={2}
-                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium mb-1.5">
-                    Max marks
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    step={1}
-                    value={q.max_marks}
-                    onChange={(e) =>
-                      onChange({
-                        max_marks: Math.max(
-                          1,
-                          Math.min(100, Number(e.target.value) || 1)
-                        ),
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2">
-                <button
-                  onClick={onDelete}
-                  className="text-xs font-medium px-3 py-1.5 rounded-lg text-destructive hover:bg-destructive/10"
-                >
-                  Delete
-                </button>
-                <button
-                  onClick={onSave}
-                  className="text-xs font-medium px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground hover:opacity-90"
-                >
-                  Save changes
-                </button>
-              </div>
-            </motion.div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </div>
   );
 }
 
-interface SortableQuestionProps {
+function SortableQuestion(props: {
   q: QuestionRow;
   selected: boolean;
   onToggleSelect: () => void;
   onChange: (patch: Partial<QuestionRow>) => void;
   onSave: () => void;
   onDelete: () => void;
-}
-
-function SortableQuestion(props: SortableQuestionProps) {
+}) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: props.q.id });
   const style: React.CSSProperties = {
@@ -1349,7 +753,6 @@ function SortableQuestion(props: SortableQuestionProps) {
     transition,
     opacity: isDragging ? 0.55 : 1,
     zIndex: isDragging ? 20 : "auto",
-    boxShadow: isDragging ? "var(--shadow-elevated, 0 12px 32px rgba(0,0,0,0.18))" : undefined,
   };
   return (
     <div ref={setNodeRef} style={style} className="relative bg-background">
@@ -1357,7 +760,7 @@ function SortableQuestion(props: SortableQuestionProps) {
         <button
           type="button"
           aria-label="Drag to reorder"
-          className="px-1.5 flex items-center text-muted-foreground/60 hover:text-foreground hover:bg-secondary/60 transition-colors cursor-grab active:cursor-grabbing touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-l-xl"
+          className="px-1.5 flex items-center text-muted-foreground/60 hover:text-foreground hover:bg-secondary/60 cursor-grab active:cursor-grabbing touch-none"
           {...attributes}
           {...listeners}
         >
@@ -1376,15 +779,4 @@ function SortableQuestion(props: SortableQuestionProps) {
       </div>
     </div>
   );
-}
-
-function timeAgo(iso: string) {
-  const diff = Date.now() - new Date(iso).getTime();
-  const s = Math.floor(diff / 1000);
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
 }
