@@ -141,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await supabase.rpc("claim_active_session", {
         _token: token,
         _user_agent:
-          typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 200) : null,
+          typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 200) : undefined,
       });
     } catch (e) {
       console.warn("[auth] claim_active_session failed", e);
