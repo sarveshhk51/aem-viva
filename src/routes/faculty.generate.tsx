@@ -395,6 +395,74 @@ function GeneratePage() {
             </div>
           </div>
 
+          {/* AI thinking / progress panel */}
+          <AnimatePresence>
+            {generating && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="rounded-3xl border border-border bg-gradient-to-br from-primary/5 via-background to-background p-6 overflow-hidden relative"
+              >
+                <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-primary to-transparent animate-pulse" />
+                <div className="flex items-start gap-4">
+                  <div className="relative">
+                    <div className="h-10 w-10 rounded-2xl bg-primary/10 flex items-center justify-center">
+                      <Sparkles className="h-5 w-5 text-primary animate-pulse" />
+                    </div>
+                    <span className="absolute -inset-1 rounded-2xl border border-primary/30 animate-ping" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold">AI is crafting your viva</p>
+                    <ul className="mt-3 space-y-2 text-sm">
+                      {[
+                        "Analyzing syllabus topics…",
+                        "Generating high-quality questions…",
+                        "Structuring categorized output…",
+                      ].map((label, i) => {
+                        const state =
+                          i < genPhase ? "done" : i === genPhase ? "active" : "idle";
+                        return (
+                          <li key={label} className="flex items-center gap-2">
+                            <span
+                              className={
+                                "h-2 w-2 rounded-full " +
+                                (state === "done"
+                                  ? "bg-emerald-500"
+                                  : state === "active"
+                                  ? "bg-primary animate-pulse"
+                                  : "bg-muted-foreground/30")
+                              }
+                            />
+                            <span
+                              className={
+                                state === "idle"
+                                  ? "text-muted-foreground"
+                                  : "text-foreground"
+                              }
+                            >
+                              {label}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {/* Skeleton question previews */}
+                    <div className="mt-5 grid gap-2">
+                      {[0, 1, 2].map((i) => (
+                        <div
+                          key={i}
+                          className="h-10 rounded-xl bg-muted/40 animate-pulse"
+                          style={{ animationDelay: `${i * 120}ms` }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* Questions grouped by difficulty */}
           {loading ? (
             <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
