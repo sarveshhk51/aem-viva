@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -32,11 +33,69 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+/**
+ * Per-tab marker that proves "this tab actually logged in".
+ * Stored in sessionStorage so it is cleared automatically on tab close.
+ * When the supabase client (which uses localStorage) restores a session
+ * but no tab marker exists, we treat it as a stale auto-login and force sign-out.
+ */
+const TAB_KEY = "vivaai.tab.session";
+const SESSION_TOKEN_KEY = "vivaai.session.token";
+
+function getOrCreateTabMarker(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    let v = window.sessionStorage.getItem(TAB_KEY);
+    if (!v) {
+      v = crypto.randomUUID();
+      window.sessionStorage.setItem(TAB_KEY, v);
+    }
+    return v;
+  } catch {
+    return "";
+  }
+}
+
+function hasTabMarker(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return !!window.sessionStorage.getItem(TAB_KEY);
+  } catch {
+    return false;
+  }
+}
+
+function clearTabMarker() {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(TAB_KEY);
+    window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function getTabSessionToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    let v = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+    if (!v) {
+      v = crypto.randomUUID();
+      window.sessionStorage.setItem(SESSION_TOKEN_KEY, v);
+    }
+    return v;
+  } catch {
+    return "";
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [roles, setRoles] = useState<AppRole[]>([]);
   const [loading, setLoading] = useState(true);
+  const sessionGuardTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastUidRef = useRef<string | null>(null);
 
   const loadUserContext = useCallback(async (uid: string) => {
     const [{ data: prof }, { data: roleRows }] = await Promise.all([
@@ -51,25 +110,111 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setRoles((roleRows ?? []).map((r: { role: AppRole }) => r.role));
   }, []);
 
+  /** Hard sign-out that clears all client state. */
+  const signOut = useCallback(async () => {
+    const token = (() => {
+      try {
+        return window.sessionStorage.getItem(SESSION_TOKEN_KEY) ?? "";
+      } catch {
+        return "";
+      }
+    })();
+    if (token) {
+      try {
+        await supabase.rpc("release_active_session", { _token: token });
+      } catch {
+        /* ignore */
+      }
+    }
+    clearTabMarker();
+    await supabase.auth.signOut();
+    setSession(null);
+    setProfile(null);
+    setRoles([]);
+  }, []);
+
+  /** Claim this tab as the active session for the given user. */
+  const claimSession = useCallback(async (_uid: string) => {
+    const token = getTabSessionToken();
+    if (!token) return;
+    try {
+      await supabase.rpc("claim_active_session", {
+        _token: token,
+        _user_agent:
+          typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 200) : null,
+      });
+    } catch (e) {
+      console.warn("[auth] claim_active_session failed", e);
+    }
+  }, []);
+
+  /** Verify this tab still owns the active session; sign out otherwise. */
+  const verifySession = useCallback(async () => {
+    const token = getTabSessionToken();
+    if (!token) return;
+    try {
+      const { data, error } = await supabase.rpc("is_session_active", { _token: token });
+      if (error) return;
+      if (data === false) {
+        // Another device logged in; force this tab out.
+        await signOut();
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [signOut]);
+
   useEffect(() => {
     // Listener FIRST, then getSession — required pattern.
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      // SECURITY: kill auto-login from a previous browser session.
+      // Only accept the supabase-restored session if this tab owns a marker
+      // (i.e. the user actually signed in inside this tab).
+      if (s?.user && event === "INITIAL_SESSION" && !hasTabMarker()) {
+        setTimeout(() => {
+          void supabase.auth.signOut();
+        }, 0);
+        setSession(null);
+        setProfile(null);
+        setRoles([]);
+        setLoading(false);
+        return;
+      }
+
       setSession(s);
       if (s?.user) {
-        // defer to avoid deadlock with supabase internal lock
+        // Mark this tab as authenticated.
+        getOrCreateTabMarker();
+        const isNewLogin =
+          event === "SIGNED_IN" && lastUidRef.current !== s.user.id;
+        lastUidRef.current = s.user.id;
         setTimeout(() => {
           void loadUserContext(s.user.id);
+          if (isNewLogin || event === "SIGNED_IN") {
+            void claimSession(s.user.id);
+          }
         }, 0);
       } else {
+        lastUidRef.current = null;
         setProfile(null);
         setRoles([]);
       }
     });
 
     void supabase.auth.getSession().then(({ data: { session: s } }) => {
+      // SECURITY: same guard as above for the initial getSession call.
+      if (s?.user && !hasTabMarker()) {
+        void supabase.auth.signOut();
+        setSession(null);
+        setLoading(false);
+        return;
+      }
       setSession(s);
       if (s?.user) {
+        lastUidRef.current = s.user.id;
         void loadUserContext(s.user.id).finally(() => setLoading(false));
+        // re-assert ownership for this tab
+        void claimSession(s.user.id);
       } else {
         setLoading(false);
       }
@@ -78,14 +223,53 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       sub.subscription.unsubscribe();
     };
-  }, [loadUserContext]);
+  }, [loadUserContext, claimSession]);
 
-  const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    setSession(null);
-    setProfile(null);
-    setRoles([]);
-  }, []);
+  // Periodic single-device check + tab-close logout.
+  useEffect(() => {
+    if (!session?.user) {
+      if (sessionGuardTimer.current) {
+        clearInterval(sessionGuardTimer.current);
+        sessionGuardTimer.current = null;
+      }
+      return;
+    }
+    // Verify every 20s.
+    sessionGuardTimer.current = setInterval(() => {
+      void verifySession();
+    }, 20_000);
+
+    const handleUnload = () => {
+      const token = (() => {
+        try {
+          return window.sessionStorage.getItem(SESSION_TOKEN_KEY) ?? "";
+        } catch {
+          return "";
+        }
+      })();
+      // Best-effort: release the active session row + sign out via beacon-ish call.
+      try {
+        if (token) {
+          // Fire-and-forget; we cannot await on unload.
+          void supabase.rpc("release_active_session", { _token: token });
+        }
+        void supabase.auth.signOut();
+      } catch {
+        /* ignore */
+      }
+      clearTabMarker();
+    };
+
+    window.addEventListener("pagehide", handleUnload);
+    window.addEventListener("beforeunload", handleUnload);
+
+    return () => {
+      if (sessionGuardTimer.current) clearInterval(sessionGuardTimer.current);
+      sessionGuardTimer.current = null;
+      window.removeEventListener("pagehide", handleUnload);
+      window.removeEventListener("beforeunload", handleUnload);
+    };
+  }, [session, verifySession]);
 
   const refreshProfile = useCallback(async () => {
     if (session?.user) await loadUserContext(session.user.id);
