@@ -512,8 +512,8 @@ function TestPage() {
     }
   };
 
-  // ----- Begin attempt (called from queue claim) -----
-  const beginAttempt = async (test: PublishedTest) => {
+  // ----- Begin attempt (called once faculty approves the start request) -----
+  const beginAttempt = async (test: PublishedTest, attemptId: string) => {
     setStarting(true);
     try {
       try {
@@ -521,14 +521,10 @@ function TestPage() {
       } catch {
         /* ignore */
       }
-      const { data: attemptId, error } = await supabase.rpc("start_attempt", {
-        _test_id: test.id,
-      });
-      if (error || !attemptId) throw new Error(error?.message ?? "Could not start");
       const { data: attemptRow } = await supabase
         .from("attempts")
         .select("id,test_id,status,ends_at")
-        .eq("id", attemptId as string)
+        .eq("id", attemptId)
         .single();
       if (!attemptRow) throw new Error("Attempt not found");
 
@@ -547,7 +543,7 @@ function TestPage() {
       const { data: aqRows } = await supabase
         .from("attempt_questions")
         .select("id,order_index,question_id,transcript,ai_score,ai_feedback")
-        .eq("attempt_id", attemptId as string)
+        .eq("attempt_id", attemptId)
         .order("order_index", { ascending: true });
 
       const qIds = (aqRows ?? []).map((r) => r.question_id);
@@ -592,9 +588,9 @@ function TestPage() {
     }
   };
 
-  // ----- Join queue (from list) -----
+  // ----- Request to start (from list) -----
   const joinQueue = async (test: PublishedTest) => {
-    const { error } = await supabase.rpc("join_test_queue", { _test_id: test.id });
+    const { error } = await supabase.rpc("request_test_start", { _test_id: test.id });
     if (error) {
       toast.error(error.message);
       return;
