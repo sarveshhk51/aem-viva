@@ -149,8 +149,18 @@ Cover all listed topics evenly.`;
   const parsed = JSON.parse(tool.function.arguments) as {
     questions: Array<Omit<GeneratedQuestion, "type">>;
   };
+  // Server-side dedupe: drop near-duplicate prompts (normalized signature).
+  const seen = new Set<string>();
+  const sig = (s: string) =>
+    s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   return (parsed.questions ?? [])
     .filter((q) => q && q.prompt && q.model_answer)
+    .filter((q) => {
+      const k = sig(q.prompt);
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
     .map((q) => ({ ...q, type: "descriptive" as const }));
 }
 
