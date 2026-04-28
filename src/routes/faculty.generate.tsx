@@ -140,10 +140,16 @@ function GeneratePage() {
       return;
     }
     setGenerating(true);
+    setGenPhase(0);
+    // Animate progress phases while the request is in-flight.
+    const phaseTimer = setInterval(() => {
+      setGenPhase((p) => (p < 2 ? p + 1 : p));
+    }, 1400);
     try {
       const res = await generateQuestionsFromSyllabusFn({
         data: { classroomId, topics, notes, count },
       });
+      setGenPhase(3);
       if (!res.ok) {
         toast.error(res.error);
       } else {
@@ -153,7 +159,9 @@ function GeneratePage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Generation failed");
     } finally {
+      clearInterval(phaseTimer);
       setGenerating(false);
+      setGenPhase(0);
     }
   };
 
