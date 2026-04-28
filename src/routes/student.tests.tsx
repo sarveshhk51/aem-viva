@@ -7,7 +7,7 @@ import { useAuth } from "@/lib/auth";
 import {
   evaluateAttemptQuestionFn,
   analyzeSnapshotFn,
-} from "@/server/documents.functions";
+} from "@/server/ai.functions";
 import {
   Proctor,
   PHONE_STRIKE_LIMIT,
