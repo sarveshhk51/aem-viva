@@ -40,12 +40,23 @@ interface TimelineEvent {
   student_name: string;
 }
 
+interface PendingRequest {
+  id: string;
+  test_id: string;
+  test_title: string;
+  student_id: string;
+  student_name: string;
+  requested_at: string;
+}
+
 type FilterKind = "all" | "phone" | "multi_person";
 
 function LivePage() {
   const { user } = useAuth();
   const [cards, setCards] = useState<ActiveCard[]>([]);
   const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [pending, setPending] = useState<PendingRequest[]>([]);
+  const [reviewing, setReviewing] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterKind>("all");
   const [selectedAttempt, setSelectedAttempt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
