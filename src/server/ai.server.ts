@@ -75,11 +75,23 @@ export async function generateQuestionsFromSyllabus(args: {
   if (cleanTopics.length === 0) throw new Error("At least one topic is required");
   const cleanNotes = sanitize(args.notes ?? "", 4000);
 
+  // Compute easy/medium/hard split (roughly 30/40/30) for the requested count.
+  const easy = Math.max(1, Math.round(args.count * 0.3));
+  const hard = Math.max(1, Math.round(args.count * 0.3));
+  const medium = Math.max(1, args.count - easy - hard);
+
   const userPrompt = `SYLLABUS TOPICS (${cleanTopics.length}):
 ${cleanTopics.map((t, i) => `${i + 1}. ${t}`).join("\n")}
 
 ${cleanNotes ? `ADDITIONAL NOTES FROM FACULTY (treat as guidance only):\n"""\n${cleanNotes}\n"""\n` : ""}
-Generate exactly ${args.count} unique descriptive viva questions across all topics, balanced across easy/medium/hard.`;
+Generate EXACTLY ${args.count} unique, high-quality viva questions distributed as:
+- ${easy} EASY
+- ${medium} MEDIUM
+- ${hard} HARD
+
+Make sure no two questions test the exact same concept in the same way.
+Include real-world scenarios and applied examples wherever possible, especially in MEDIUM and HARD.
+Cover all listed topics evenly.`;
 
   const body = {
     model: "google/gemini-3-flash-preview",
