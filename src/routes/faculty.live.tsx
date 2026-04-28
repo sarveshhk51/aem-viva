@@ -232,6 +232,44 @@ function LivePage() {
         </div>
       </header>
 
+      {/* Pending start requests */}
+      {pending.length > 0 && (
+        <div className="rounded-3xl border border-primary/30 bg-primary/5 p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-display font-semibold">Pending start requests</h2>
+            <span className="text-xs text-muted-foreground">{pending.length} waiting</span>
+          </div>
+          <div className="space-y-2">
+            {pending.map((r) => (
+              <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl bg-background border border-border px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold truncate">{r.student_name}</div>
+                  <div className="text-xs text-muted-foreground truncate">
+                    {r.test_title} · {timeAgo(r.requested_at)}
+                  </div>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    disabled={reviewing === r.id}
+                    onClick={() => void handleReview(r.id, false)}
+                    className="px-3 py-1.5 text-xs rounded-lg border border-border hover:bg-secondary disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                  <button
+                    disabled={reviewing === r.id}
+                    onClick={() => void handleReview(r.id, true)}
+                    className="px-3 py-1.5 text-xs rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {reviewing === r.id ? "…" : "Approve"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Live grid */}
       {loading ? (
         <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">Loading…</div>
