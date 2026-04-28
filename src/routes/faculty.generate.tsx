@@ -63,6 +63,7 @@ function GeneratePage() {
   const [notes, setNotes] = useState("");
   const [count, setCount] = useState(50);
   const [generating, setGenerating] = useState(false);
+  const [genPhase, setGenPhase] = useState(0); // 0..3
 
   const [confirmDeleteQId, setConfirmDeleteQId] = useState<string | null>(null);
 
