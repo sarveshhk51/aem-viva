@@ -40,12 +40,23 @@ interface TimelineEvent {
   student_name: string;
 }
 
+interface PendingRequest {
+  id: string;
+  test_id: string;
+  test_title: string;
+  student_id: string;
+  student_name: string;
+  requested_at: string;
+}
+
 type FilterKind = "all" | "phone" | "multi_person";
 
 function LivePage() {
   const { user } = useAuth();
   const [cards, setCards] = useState<ActiveCard[]>([]);
   const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [pending, setPending] = useState<PendingRequest[]>([]);
+  const [reviewing, setReviewing] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterKind>("all");
   const [selectedAttempt, setSelectedAttempt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -137,18 +148,58 @@ function LivePage() {
         })),
       );
     }
+
+    // Pending start requests for this faculty's tests
+    const { data: reqs } = await supabase
+      .from("start_requests")
+      .select("id,test_id,student_id,requested_at")
+      .in("test_id", testIds)
+      .eq("status", "pending")
+      .order("requested_at", { ascending: true });
+    const reqStudentIds = Array.from(new Set((reqs ?? []).map((r) => r.student_id)));
+    const reqProfMap = new Map<string, Profile>();
+    if (reqStudentIds.length > 0) {
+      const { data: rp } = await supabase
+        .from("profiles").select("id,email,full_name,avatar_url").in("id", reqStudentIds);
+      (rp ?? []).forEach((p) => reqProfMap.set(p.id, p as Profile));
+    }
+    setPending((reqs ?? []).map((r) => ({
+      id: r.id,
+      test_id: r.test_id,
+      test_title: titleMap.get(r.test_id) ?? "Test",
+      student_id: r.student_id,
+      student_name: displayName(reqProfMap.get(r.student_id) ?? null),
+      requested_at: r.requested_at,
+    })));
+
     setLoading(false);
   }, [user]);
 
   useEffect(() => { void reload(); }, [reload]);
 
-  // Realtime: refresh on snapshot/event/attempt changes
+  const handleReview = useCallback(async (requestId: string, approve: boolean) => {
+    setReviewing(requestId);
+    try {
+      const { error } = await supabase.rpc("review_start_request", {
+        _request_id: requestId, _approve: approve,
+      });
+      if (error) throw error;
+      await reload();
+    } catch (e) {
+      console.error("review_start_request failed", e);
+    } finally {
+      setReviewing(null);
+    }
+  }, [reload]);
+
+  // Realtime: refresh on snapshot/event/attempt/request changes
   useEffect(() => {
     const ch = supabase
       .channel("faculty-live")
       .on("postgres_changes", { event: "*", schema: "public", table: "proctor_events" }, () => void reload())
       .on("postgres_changes", { event: "*", schema: "public", table: "attempt_snapshots" }, () => void reload())
       .on("postgres_changes", { event: "*", schema: "public", table: "attempts" }, () => void reload())
+      .on("postgres_changes", { event: "*", schema: "public", table: "start_requests" }, () => void reload())
       .subscribe();
     return () => { void supabase.removeChannel(ch); };
   }, [reload]);
@@ -180,6 +231,44 @@ function LivePage() {
           <span className="text-muted-foreground">Realtime · snapshot transport</span>
         </div>
       </header>
+
+      {/* Pending start requests */}
+      {pending.length > 0 && (
+        <div className="rounded-3xl border border-primary/30 bg-primary/5 p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-display font-semibold">Pending start requests</h2>
+            <span className="text-xs text-muted-foreground">{pending.length} waiting</span>
+          </div>
+          <div className="space-y-2">
+            {pending.map((r) => (
+              <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl bg-background border border-border px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold truncate">{r.student_name}</div>
+                  <div className="text-xs text-muted-foreground truncate">
+                    {r.test_title} · {timeAgo(r.requested_at)}
+                  </div>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    disabled={reviewing === r.id}
+                    onClick={() => void handleReview(r.id, false)}
+                    className="px-3 py-1.5 text-xs rounded-lg border border-border hover:bg-secondary disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                  <button
+                    disabled={reviewing === r.id}
+                    onClick={() => void handleReview(r.id, true)}
+                    className="px-3 py-1.5 text-xs rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {reviewing === r.id ? "…" : "Approve"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Live grid */}
       {loading ? (
