@@ -148,18 +148,58 @@ function LivePage() {
         })),
       );
     }
+
+    // Pending start requests for this faculty's tests
+    const { data: reqs } = await supabase
+      .from("start_requests")
+      .select("id,test_id,student_id,requested_at")
+      .in("test_id", testIds)
+      .eq("status", "pending")
+      .order("requested_at", { ascending: true });
+    const reqStudentIds = Array.from(new Set((reqs ?? []).map((r) => r.student_id)));
+    const reqProfMap = new Map<string, Profile>();
+    if (reqStudentIds.length > 0) {
+      const { data: rp } = await supabase
+        .from("profiles").select("id,email,full_name,avatar_url").in("id", reqStudentIds);
+      (rp ?? []).forEach((p) => reqProfMap.set(p.id, p as Profile));
+    }
+    setPending((reqs ?? []).map((r) => ({
+      id: r.id,
+      test_id: r.test_id,
+      test_title: titleMap.get(r.test_id) ?? "Test",
+      student_id: r.student_id,
+      student_name: displayName(reqProfMap.get(r.student_id) ?? null),
+      requested_at: r.requested_at,
+    })));
+
     setLoading(false);
   }, [user]);
 
   useEffect(() => { void reload(); }, [reload]);
 
-  // Realtime: refresh on snapshot/event/attempt changes
+  const handleReview = useCallback(async (requestId: string, approve: boolean) => {
+    setReviewing(requestId);
+    try {
+      const { error } = await supabase.rpc("review_start_request", {
+        _request_id: requestId, _approve: approve,
+      });
+      if (error) throw error;
+      await reload();
+    } catch (e) {
+      console.error("review_start_request failed", e);
+    } finally {
+      setReviewing(null);
+    }
+  }, [reload]);
+
+  // Realtime: refresh on snapshot/event/attempt/request changes
   useEffect(() => {
     const ch = supabase
       .channel("faculty-live")
       .on("postgres_changes", { event: "*", schema: "public", table: "proctor_events" }, () => void reload())
       .on("postgres_changes", { event: "*", schema: "public", table: "attempt_snapshots" }, () => void reload())
       .on("postgres_changes", { event: "*", schema: "public", table: "attempts" }, () => void reload())
+      .on("postgres_changes", { event: "*", schema: "public", table: "start_requests" }, () => void reload())
       .subscribe();
     return () => { void supabase.removeChannel(ch); };
   }, [reload]);
