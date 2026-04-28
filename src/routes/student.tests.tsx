@@ -198,46 +198,52 @@ function TestPage() {
     submittedRef.current = submitted;
   }, [submitted]);
 
-  // ----- Queue subscription -----
+  // ----- Start request subscription (faculty approval flow) -----
   const refreshQueue = useCallback(
     async (testId: string) => {
       if (!user) return;
-      const { data } = await supabase
-        .from("test_queue")
-        .select("student_id,position,status")
+      const { data: req } = await supabase
+        .from("start_requests")
+        .select("id,status,attempt_id")
         .eq("test_id", testId)
-        .order("position", { ascending: true });
-      const rows = data ?? [];
-      const me = rows.find((r) => r.student_id === user.id);
-      setMyPos(me?.position ?? null);
-      const active = rows.find((r) => r.status === "active");
-      const waitingAhead = rows.filter(
-        (r) => r.status === "waiting" && me && r.position < me.position
-      ).length;
-      setAheadOfMe((active && active.student_id !== user.id ? 1 : 0) + waitingAhead);
+        .eq("student_id", user.id)
+        .order("requested_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-      // Look up active student name via the email-free RPC.
-      if (active && active.student_id !== user.id) {
-        const { data: rows } = await supabase.rpc("get_classmate_basic", {
-          _user_id: active.student_id,
-        });
-        const prof = Array.isArray(rows) ? rows[0] : null;
-        setActiveStudentName(
-          (prof?.full_name?.trim() as string | undefined) || "another student"
-        );
-      } else {
+      if (!req) {
+        setMyPos(null);
+        setAheadOfMe(0);
         setActiveStudentName(null);
+        return;
       }
 
-      // If I'm front of queue and nobody active, auto-claim and start
-      if (me && me.status === "waiting" && !active) {
-        const { data: claimed } = await supabase.rpc("claim_active_slot", {
-          _test_id: testId,
-        });
-        if (claimed === true && queueTest) {
-          await beginAttempt(queueTest);
-        }
+      if (req.status === "approved" && req.attempt_id && queueTest) {
+        await beginAttempt(queueTest, req.attempt_id);
+        return;
       }
+      if (req.status === "rejected") {
+        toast.error("Faculty rejected your start request.");
+        setQueueTest(null);
+        return;
+      }
+      if (req.status === "cancelled" || req.status === "expired") {
+        setQueueTest(null);
+        return;
+      }
+
+      // pending — count other pending requests ahead
+      const { data: pendingRows } = await supabase
+        .from("start_requests")
+        .select("id,requested_at")
+        .eq("test_id", testId)
+        .eq("status", "pending")
+        .order("requested_at", { ascending: true });
+      const rows = pendingRows ?? [];
+      const myIdx = rows.findIndex((r) => r.id === req.id);
+      setMyPos(myIdx >= 0 ? myIdx + 1 : null);
+      setAheadOfMe(myIdx > 0 ? myIdx : 0);
+      setActiveStudentName(null);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [user, queueTest]
@@ -247,10 +253,10 @@ function TestPage() {
     if (!queueTest) return;
     void refreshQueue(queueTest.id);
     const ch = supabase
-      .channel(`queue-${queueTest.id}`)
+      .channel(`start-requests-${queueTest.id}`)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "test_queue", filter: `test_id=eq.${queueTest.id}` },
+        { event: "*", schema: "public", table: "start_requests", filter: `test_id=eq.${queueTest.id}` },
         () => void refreshQueue(queueTest.id)
       )
       .subscribe();
