@@ -14,6 +14,30 @@ export type Database = {
   }
   public: {
     Tables: {
+      active_sessions: {
+        Row: {
+          created_at: string
+          last_seen_at: string
+          session_token: string
+          user_agent: string | null
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          last_seen_at?: string
+          session_token: string
+          user_agent?: string | null
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          last_seen_at?: string
+          session_token?: string
+          user_agent?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
       attempt_questions: {
         Row: {
           ai_feedback: string | null
@@ -623,6 +647,10 @@ export type Database = {
         Args: { _request_id: string }
         Returns: undefined
       }
+      claim_active_session: {
+        Args: { _token: string; _user_agent?: string }
+        Returns: undefined
+      }
       force_zero_attempt: {
         Args: { _attempt_id: string; _reason: string }
         Returns: undefined
@@ -650,6 +678,7 @@ export type Database = {
         Args: { _classroom_id: string; _user_id: string }
         Returns: boolean
       }
+      is_session_active: { Args: { _token: string }; Returns: boolean }
       is_student_enrolled: {
         Args: { _classroom_id: string; _user_id: string }
         Returns: boolean
@@ -670,6 +699,7 @@ export type Database = {
         }
         Returns: number
       }
+      release_active_session: { Args: { _token: string }; Returns: undefined }
       request_resume: {
         Args: { _attempt_id: string; _reason: string }
         Returns: string
