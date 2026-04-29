@@ -344,7 +344,7 @@ function TestPage() {
     };
   }, [attempt]);
 
-  // ----- Webcam start + proctor + periodic snapshot -----
+  // ----- Webcam + Mic start + proctor + periodic snapshot -----
   useEffect(() => {
     if (!attempt || submitted || locked) return;
     let cancelled = false;
@@ -352,9 +352,10 @@ function TestPage() {
 
     (async () => {
       try {
+        // Request BOTH camera and mic — both are mandatory for viva.
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { width: 320, height: 240 },
-          audio: false,
+          audio: true,
         });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -363,6 +364,7 @@ function TestPage() {
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+          videoRef.current.muted = true; // prevent echo
           await videoRef.current.play().catch(() => undefined);
         }
 
@@ -399,8 +401,15 @@ function TestPage() {
         // Server-side snapshot backup every 30s (faculty live-view feed).
         snapTimer = setInterval(() => void captureAndUpload(), 30000);
         setTimeout(() => void captureAndUpload(), 6000);
-      } catch {
-        toast.error("Camera access denied — required for proctoring.");
+      } catch (err) {
+        const e = err as DOMException;
+        const msg =
+          e?.name === "NotAllowedError"
+            ? "Camera and microphone access are required to take this viva."
+            : "Failed to access camera/microphone. Please check device permissions.";
+        toast.error(msg);
+        // Block the attempt — bring student back to lobby.
+        setAttempt(null);
       }
     })();
 
