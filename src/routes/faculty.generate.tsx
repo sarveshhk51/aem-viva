@@ -300,6 +300,14 @@ function GeneratePage() {
       return;
     }
     setPublishing(true);
+    // Apply uniform marks across selected questions for this test pool.
+    if (marksPerQuestion > 0) {
+      await supabase
+        .from("questions")
+        .update({ max_marks: marksPerQuestion })
+        .in("id", ids);
+    }
+    const totalMarks = perStudent * marksPerQuestion;
     const { error } = await supabase.from("tests").insert({
       classroom_id: classroomId,
       title: testTitle.trim(),
@@ -307,16 +315,18 @@ function GeneratePage() {
       pool_question_ids: ids,
       questions_per_student: perStudent,
       duration_minutes: duration,
+      total_marks: totalMarks,
       status: "published",
     });
     setPublishing(false);
     if (error) {
       toast.error(error.message);
     } else {
-      toast.success("Test published.");
-      setShowPublish(false);
+      toast.success("Test published — students can now join the queue.");
+      setWizardStep(0);
       setTestTitle("");
       setTestDesc("");
+      await reloadQuestions(classroomId);
     }
   };
 
