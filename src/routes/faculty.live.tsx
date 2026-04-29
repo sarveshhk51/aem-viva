@@ -170,6 +170,7 @@ function LivePage() {
       test_title: titleMap.get(r.test_id) ?? "Test",
       student_id: r.student_id,
       student_name: displayName(reqProfMap.get(r.student_id) ?? null),
+      student_email: reqProfMap.get(r.student_id)?.email ?? "",
       requested_at: r.requested_at,
     })));
 
