@@ -46,6 +46,7 @@ interface PendingRequest {
   test_title: string;
   student_id: string;
   student_name: string;
+  student_email: string;
   requested_at: string;
 }
 
@@ -169,6 +170,7 @@ function LivePage() {
       test_title: titleMap.get(r.test_id) ?? "Test",
       student_id: r.student_id,
       student_name: displayName(reqProfMap.get(r.student_id) ?? null),
+      student_email: reqProfMap.get(r.student_id)?.email ?? "",
       requested_at: r.requested_at,
     })));
 
@@ -245,6 +247,8 @@ function LivePage() {
                 <div className="min-w-0">
                   <div className="text-sm font-semibold truncate">{r.student_name}</div>
                   <div className="text-xs text-muted-foreground truncate">
+                    {r.student_email && <span className="font-mono">{r.student_email}</span>}
+                    {r.student_email && " · "}
                     {r.test_title} · {timeAgo(r.requested_at)}
                   </div>
                 </div>
