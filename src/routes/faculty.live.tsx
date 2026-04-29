@@ -46,6 +46,7 @@ interface PendingRequest {
   test_title: string;
   student_id: string;
   student_name: string;
+  student_email: string;
   requested_at: string;
 }
 
