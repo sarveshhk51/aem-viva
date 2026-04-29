@@ -511,10 +511,18 @@ function GeneratePage() {
                   of {questions.length} selected for the test pool
                 </p>
                 <button
-                  onClick={() => setShowPublish(true)}
+                  onClick={() => {
+                    if (selectedIds.size === 0) {
+                      toast.error("Select at least one question for the pool.");
+                      return;
+                    }
+                    if (!testTitle) setTestTitle("");
+                    setPerStudent((p) => Math.min(p, selectedIds.size));
+                    setWizardStep(1);
+                  }}
                   className="text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
                 >
-                  Publish test →
+                  Proceed to next step →
                 </button>
               </div>
 
