@@ -203,7 +203,82 @@ STRICT RULES:
     out.push({ type: "descriptive", topic, difficulty, prompt, model_answer });
   }
   if (out.length === 0) throw new Error("AI returned no usable questions.");
-  return out;
+
+  // ---- Enforce EXACT count with balanced difficulty mix ----
+  const targets = { easy, medium, hard } as const;
+  const buckets: Record<"easy" | "medium" | "hard", GeneratedQuestion[]> = {
+    easy: out.filter((q) => q.difficulty === "easy"),
+    medium: out.filter((q) => q.difficulty === "medium"),
+    hard: out.filter((q) => q.difficulty === "hard"),
+  };
+
+  // Top-up under-filled buckets with one extra Groq call (best-effort).
+  const missing: Array<"easy" | "medium" | "hard"> = [];
+  (["easy", "medium", "hard"] as const).forEach((d) => {
+    const need = targets[d] - buckets[d].length;
+    for (let i = 0; i < need; i++) missing.push(d);
+  });
+
+  if (missing.length > 0 && missing.length <= args.count) {
+    try {
+      const fillPrompt = `Generate EXACTLY ${missing.length} ADDITIONAL viva questions on the same syllabus, with this difficulty breakdown:
+${(["easy", "medium", "hard"] as const)
+  .map((d) => `- ${missing.filter((m) => m === d).length} ${d.toUpperCase()}`)
+  .filter((l) => !l.startsWith("- 0 "))
+  .join("\n")}
+
+SYLLABUS TOPICS:
+${cleanTopics.map((t, i) => `${i + 1}. ${t}`).join("\n")}
+
+Avoid these existing question concepts (do NOT rephrase any of them):
+${out.slice(0, 30).map((q, i) => `${i + 1}. ${q.prompt.slice(0, 110)}`).join("\n")}
+
+Return STRICT JSON: { "easy": [...], "medium": [...], "hard": [...] } with the same shape as before.`;
+      const fillRaw = await callGroq(GROQ_FALLBACK_MODEL, SYSTEM_PROMPT, fillPrompt, 12000);
+      const fillParsed = safeJsonParse<RawShape>(fillRaw);
+      if (fillParsed) {
+        const fillFlat: RawQ[] = [
+          ...(fillParsed.easy ?? []).map((q) => ({ ...q, difficulty: "easy" })),
+          ...(fillParsed.medium ?? []).map((q) => ({ ...q, difficulty: "medium" })),
+          ...(fillParsed.hard ?? []).map((q) => ({ ...q, difficulty: "hard" })),
+        ];
+        for (const q of fillFlat) {
+          const prompt = (q.question ?? q.prompt ?? "").trim();
+          const model_answer = (q.model_answer ?? "").trim();
+          const topic = (q.topic ?? "General").trim();
+          const diff = (q.difficulty ?? "medium").toLowerCase();
+          const difficulty = (["easy", "medium", "hard"].includes(diff) ? diff : "medium") as
+            | "easy"
+            | "medium"
+            | "hard";
+          if (!prompt || !model_answer) continue;
+          const k = sig(prompt);
+          if (!k || seen.has(k)) continue;
+          if (buckets[difficulty].length >= targets[difficulty]) continue;
+          seen.add(k);
+          buckets[difficulty].push({ type: "descriptive", topic, difficulty, prompt, model_answer });
+        }
+      }
+    } catch (e) {
+      console.warn("[groq] top-up call failed", e);
+    }
+  }
+
+  // Final balancing: trim overflow, then if still short, redistribute spare from other buckets.
+  (["easy", "medium", "hard"] as const).forEach((d) => {
+    if (buckets[d].length > targets[d]) buckets[d] = buckets[d].slice(0, targets[d]);
+  });
+  let result = [...buckets.easy, ...buckets.medium, ...buckets.hard];
+  if (result.length < args.count) {
+    const extras = out.filter((q) => !result.includes(q));
+    for (const e of extras) {
+      if (result.length >= args.count) break;
+      result.push(e);
+    }
+  }
+  if (result.length > args.count) result = result.slice(0, args.count);
+  if (result.length === 0) throw new Error("AI returned no usable questions.");
+  return result;
 }
 
 // =====================================================================
