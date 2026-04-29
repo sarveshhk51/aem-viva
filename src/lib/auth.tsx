@@ -225,7 +225,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [loadUserContext, claimSession]);
 
-  // Periodic single-device check + tab-close logout.
+  // Periodic single-device check ONLY.
+  // NOTE: We intentionally do NOT sign out on `beforeunload`/`pagehide` —
+  // doing so cancels in-flight server-function requests and produces 401s.
+  // The sessionStorage tab marker already clears on tab close, so the next
+  // open of the tab will not auto-restore the session.
   useEffect(() => {
     if (!session?.user) {
       if (sessionGuardTimer.current) {
@@ -234,40 +238,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return;
     }
-    // Verify every 20s.
     sessionGuardTimer.current = setInterval(() => {
       void verifySession();
-    }, 20_000);
-
-    const handleUnload = () => {
-      const token = (() => {
-        try {
-          return window.sessionStorage.getItem(SESSION_TOKEN_KEY) ?? "";
-        } catch {
-          return "";
-        }
-      })();
-      // Best-effort: release the active session row + sign out via beacon-ish call.
-      try {
-        if (token) {
-          // Fire-and-forget; we cannot await on unload.
-          void supabase.rpc("release_active_session", { _token: token });
-        }
-        void supabase.auth.signOut();
-      } catch {
-        /* ignore */
-      }
-      clearTabMarker();
-    };
-
-    window.addEventListener("pagehide", handleUnload);
-    window.addEventListener("beforeunload", handleUnload);
+    }, 30_000);
 
     return () => {
       if (sessionGuardTimer.current) clearInterval(sessionGuardTimer.current);
       sessionGuardTimer.current = null;
-      window.removeEventListener("pagehide", handleUnload);
-      window.removeEventListener("beforeunload", handleUnload);
     };
   }, [session, verifySession]);
 
