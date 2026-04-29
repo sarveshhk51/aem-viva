@@ -225,6 +225,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [loadUserContext, claimSession]);
 
+  // Inject Supabase access token into every server function call.
+  // TanStack `createServerFn` calls hit `/_serverFn/...` — without this
+  // interceptor, the `requireSupabaseAuth` middleware rejects them with 401.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as { __vivaFetchPatched?: boolean };
+    if (w.__vivaFetchPatched) return;
+    w.__vivaFetchPatched = true;
+
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      try {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+            ? input.toString()
+            : (input as Request).url;
+        if (url && url.includes("/_serverFn/")) {
+          const { data } = await supabase.auth.getSession();
+          const token = data.session?.access_token;
+          if (token) {
+            const headers = new Headers(
+              init?.headers ?? (input instanceof Request ? input.headers : undefined),
+            );
+            if (!headers.has("authorization")) {
+              headers.set("Authorization", `Bearer ${token}`);
+            }
+            return originalFetch(input, { ...(init ?? {}), headers });
+          }
+        }
+      } catch (e) {
+        console.warn("[auth] fetch interceptor error", e);
+      }
+      return originalFetch(input, init);
+    };
+  }, []);
+
   // Periodic single-device check ONLY.
   // NOTE: We intentionally do NOT sign out on `beforeunload`/`pagehide` —
   // doing so cancels in-flight server-function requests and produces 401s.
