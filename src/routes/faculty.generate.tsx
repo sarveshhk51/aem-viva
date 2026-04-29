@@ -555,94 +555,269 @@ function GeneratePage() {
         </>
       )}
 
-      {/* Publish modal */}
+      {/* Multi-step Publish Wizard */}
       <AnimatePresence>
-        {showPublish && (
+        {wizardStep > 0 && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setShowPublish(false)}
+            onClick={() => !publishing && setWizardStep(0)}
           >
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-background rounded-3xl border border-border shadow-elevated w-full max-w-lg p-6"
+              className="bg-background rounded-3xl border border-border shadow-elevated w-full max-w-xl p-6"
             >
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-display text-xl font-semibold">Publish test</h3>
+              {/* Stepper */}
+              <div className="flex items-center justify-between mb-5">
+                <div className="flex items-center gap-2">
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className="flex items-center gap-2">
+                      <div
+                        className={`h-7 w-7 rounded-full flex items-center justify-center text-xs font-semibold ${
+                          wizardStep >= n
+                            ? "bg-foreground text-primary-foreground"
+                            : "bg-secondary text-muted-foreground"
+                        }`}
+                      >
+                        {n}
+                      </div>
+                      {n < 3 && (
+                        <div
+                          className={`h-px w-8 ${
+                            wizardStep > n ? "bg-foreground" : "bg-border"
+                          }`}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
                 <button
-                  onClick={() => setShowPublish(false)}
+                  onClick={() => !publishing && setWizardStep(0)}
                   className="h-8 w-8 rounded-lg hover:bg-secondary flex items-center justify-center"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="space-y-3">
-                <input
-                  value={testTitle}
-                  onChange={(e) => setTestTitle(e.target.value)}
-                  placeholder="Test title"
-                  className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm"
-                />
-                <textarea
-                  value={testDesc}
-                  onChange={(e) => setTestDesc(e.target.value)}
-                  placeholder="Description (optional)"
-                  rows={2}
-                  className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm"
-                />
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block">
-                    <span className="block text-xs text-muted-foreground mb-1">
-                      Questions per student
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={selectedIds.size}
-                      value={perStudent}
-                      onChange={(e) =>
-                        setPerStudent(Math.max(1, Number(e.target.value) || 1))
-                      }
-                      className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="block text-xs text-muted-foreground mb-1">
-                      Duration (minutes)
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={180}
-                      value={duration}
-                      onChange={(e) =>
-                        setDuration(Math.max(1, Number(e.target.value) || 15))
-                      }
-                      className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
-                    />
-                  </label>
+
+              {/* STEP 1 — Basics */}
+              {wizardStep === 1 && (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="font-display text-xl font-semibold">Test details</h3>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Step 1 of 3 · Title and description
+                    </p>
+                  </div>
+                  <input
+                    autoFocus
+                    value={testTitle}
+                    onChange={(e) => setTestTitle(e.target.value)}
+                    placeholder="Test title (e.g. Mid-term Viva — Neural Nets)"
+                    className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm"
+                  />
+                  <textarea
+                    value={testDesc}
+                    onChange={(e) => setTestDesc(e.target.value)}
+                    placeholder="Description (optional)"
+                    rows={3}
+                    className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-sm"
+                  />
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      onClick={() => setWizardStep(0)}
+                      className="text-sm font-medium px-4 py-2 rounded-xl text-muted-foreground hover:bg-secondary"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (testTitle.trim().length < 2) {
+                          toast.error("Add a title first.");
+                          return;
+                        }
+                        setWizardStep(2);
+                      }}
+                      className="text-sm font-medium px-5 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
+                    >
+                      Next: Configure →
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <div className="mt-6 flex justify-end gap-2">
-                <button
-                  onClick={() => setShowPublish(false)}
-                  className="text-sm font-medium px-4 py-2 rounded-xl text-muted-foreground hover:bg-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={publishTest}
-                  disabled={publishing}
-                  className="text-sm font-medium px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
-                >
-                  {publishing ? "Publishing…" : "Publish to classroom"}
-                </button>
-              </div>
+              )}
+
+              {/* STEP 2 — Configure */}
+              {wizardStep === 2 && (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="font-display text-xl font-semibold">Configure test</h3>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Step 2 of 3 · Marks, duration & question count
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="block text-xs text-muted-foreground mb-1">
+                        Questions per student
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={selectedIds.size}
+                        value={perStudent}
+                        onChange={(e) =>
+                          setPerStudent(
+                            Math.max(1, Math.min(selectedIds.size, Number(e.target.value) || 1))
+                          )
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
+                      />
+                      <span className="text-[11px] text-muted-foreground mt-1 block">
+                        Pool size: {selectedIds.size}
+                      </span>
+                    </label>
+                    <label className="block">
+                      <span className="block text-xs text-muted-foreground mb-1">
+                        Marks per question
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={marksPerQuestion}
+                        onChange={(e) =>
+                          setMarksPerQuestion(Math.max(1, Number(e.target.value) || 10))
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="block text-xs text-muted-foreground mb-1">
+                        Duration (minutes)
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={180}
+                        value={duration}
+                        onChange={(e) =>
+                          setDuration(Math.max(1, Number(e.target.value) || 15))
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
+                      />
+                    </label>
+                    <div className="block">
+                      <span className="block text-xs text-muted-foreground mb-1">
+                        Total marks
+                      </span>
+                      <div className="px-3 py-2 rounded-lg bg-accent text-accent-foreground text-sm font-semibold">
+                        {perStudent * marksPerQuestion}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Difficulty distribution preview */}
+                  <div className="rounded-xl bg-surface border border-border p-3">
+                    <p className="text-xs text-muted-foreground mb-2">
+                      Pool difficulty distribution
+                    </p>
+                    <div className="flex gap-2 text-xs">
+                      {(["easy", "medium", "hard"] as Difficulty[]).map((d) => {
+                        const n = questions.filter(
+                          (q) => selectedIds.has(q.id) && q.difficulty === d
+                        ).length;
+                        const pct = selectedIds.size
+                          ? Math.round((n / selectedIds.size) * 100)
+                          : 0;
+                        return (
+                          <div
+                            key={d}
+                            className="flex-1 px-3 py-2 rounded-lg bg-background border border-border text-center"
+                          >
+                            <div className="font-semibold capitalize">{d}</div>
+                            <div className="text-muted-foreground">
+                              {n} ({pct}%)
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-between gap-2 pt-2">
+                    <button
+                      onClick={() => setWizardStep(1)}
+                      className="text-sm font-medium px-4 py-2 rounded-xl hover:bg-secondary"
+                    >
+                      ← Back
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (perStudent > selectedIds.size) {
+                          toast.error("Per-student count exceeds pool size.");
+                          return;
+                        }
+                        setWizardStep(3);
+                      }}
+                      className="text-sm font-medium px-5 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
+                    >
+                      Next: Review →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 3 — Summary + Publish */}
+              {wizardStep === 3 && (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="font-display text-xl font-semibold">Review & publish</h3>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Step 3 of 3 · Confirm and make visible to students
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-surface border border-border divide-y divide-border">
+                    {[
+                      ["Title", testTitle],
+                      ["Description", testDesc || "—"],
+                      ["Pool size", `${selectedIds.size} questions`],
+                      ["Per student", `${perStudent} questions`],
+                      ["Marks / question", `${marksPerQuestion}`],
+                      ["Total marks", `${perStudent * marksPerQuestion}`],
+                      ["Duration", `${duration} minutes`],
+                    ].map(([k, v]) => (
+                      <div key={k} className="flex justify-between px-4 py-2.5 text-sm">
+                        <span className="text-muted-foreground">{k}</span>
+                        <span className="font-medium text-right max-w-xs truncate">{v}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="rounded-xl bg-primary/5 border border-primary/20 p-3 text-xs text-muted-foreground">
+                    Once published, students can join the queue. You'll approve each one
+                    individually from the Live View.
+                  </div>
+                  <div className="flex justify-between gap-2 pt-2">
+                    <button
+                      onClick={() => setWizardStep(2)}
+                      disabled={publishing}
+                      className="text-sm font-medium px-4 py-2 rounded-xl hover:bg-secondary disabled:opacity-60"
+                    >
+                      ← Back
+                    </button>
+                    <button
+                      onClick={publishTest}
+                      disabled={publishing}
+                      className="text-sm font-medium px-5 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                    >
+                      {publishing ? "Publishing…" : "✅ Publish test"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </motion.div>
           </motion.div>
         )}
