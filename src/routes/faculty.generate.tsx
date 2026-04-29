@@ -67,11 +67,12 @@ function GeneratePage() {
 
   const [confirmDeleteQId, setConfirmDeleteQId] = useState<string | null>(null);
 
-  // Publish form
-  const [showPublish, setShowPublish] = useState(false);
+  // Publish wizard (multi-step)
+  const [wizardStep, setWizardStep] = useState<0 | 1 | 2 | 3>(0); // 0 = closed
   const [testTitle, setTestTitle] = useState("");
   const [testDesc, setTestDesc] = useState("");
   const [perStudent, setPerStudent] = useState(10);
+  const [marksPerQuestion, setMarksPerQuestion] = useState(10);
   const [duration, setDuration] = useState(15);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
