@@ -247,6 +247,8 @@ function LivePage() {
                 <div className="min-w-0">
                   <div className="text-sm font-semibold truncate">{r.student_name}</div>
                   <div className="text-xs text-muted-foreground truncate">
+                    {r.student_email && <span className="font-mono">{r.student_email}</span>}
+                    {r.student_email && " · "}
                     {r.test_title} · {timeAgo(r.requested_at)}
                   </div>
                 </div>
