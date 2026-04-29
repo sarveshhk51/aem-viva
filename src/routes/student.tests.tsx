@@ -525,6 +525,25 @@ function TestPage() {
   const beginAttempt = async (test: PublishedTest, attemptId: string) => {
     setStarting(true);
     try {
+      // PRE-FLIGHT: verify camera + mic before any DB load or fullscreen.
+      try {
+        const probe = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: true,
+        });
+        // Stop probe immediately — proctor effect will reacquire.
+        probe.getTracks().forEach((t) => t.stop());
+      } catch (err) {
+        const e = err as DOMException;
+        toast.error(
+          e?.name === "NotAllowedError"
+            ? "Camera and microphone access are required. Please enable them and try again."
+            : "Could not access camera or microphone. Check device permissions.",
+        );
+        setStarting(false);
+        return;
+      }
+
       try {
         await document.documentElement.requestFullscreen?.();
       } catch {
