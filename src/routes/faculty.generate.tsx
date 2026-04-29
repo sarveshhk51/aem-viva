@@ -131,6 +131,13 @@ function GeneratePage() {
 
   const generate = async () => {
     if (!classroomId) return;
+    // Auth pre-check: avoid hitting the server function without a session.
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData.session) {
+      toast.error("Your session expired. Please log in again.");
+      window.location.href = "/login/faculty";
+      return;
+    }
     const topics = topicsInput
       .split(/[,\n]/)
       .map((t) => t.trim())
@@ -139,9 +146,11 @@ function GeneratePage() {
       toast.error("Add at least one syllabus topic.");
       return;
     }
+    if (generating) return; // debounce double-clicks
     setGenerating(true);
     setGenPhase(0);
-    // Animate progress phases while the request is in-flight.
+    const t0 = performance.now();
+    console.log("[generate] start", { topics: topics.length, count });
     const phaseTimer = setInterval(() => {
       setGenPhase((p) => (p < 2 ? p + 1 : p));
     }, 1400);
@@ -150,6 +159,7 @@ function GeneratePage() {
         data: { classroomId, topics, notes, count },
       });
       setGenPhase(3);
+      console.log("[generate] done", { ms: Math.round(performance.now() - t0), res });
       if (!res.ok) {
         toast.error(res.error);
       } else {
@@ -157,7 +167,13 @@ function GeneratePage() {
         await reloadQuestions(classroomId);
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Generation failed");
+      console.error("[generate] failed", err);
+      const msg = err instanceof Error ? err.message : "Generation failed";
+      toast.error(
+        msg.includes("401") || msg.toLowerCase().includes("unauthorized")
+          ? "Session expired. Please log in again."
+          : "Failed to generate questions. Please try again.",
+      );
     } finally {
       clearInterval(phaseTimer);
       setGenerating(false);
