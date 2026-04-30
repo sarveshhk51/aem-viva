@@ -226,7 +226,11 @@ function TestPage() {
       }
 
       if (req.status === "approved" && req.attempt_id && queueTest) {
-        await beginAttempt(queueTest, req.attempt_id);
+        // Do NOT auto-start. Surface "Start Test" button; student must click.
+        setApprovedAttemptId(req.attempt_id);
+        setMyPos(null);
+        setAheadOfMe(0);
+        setActiveStudentName(null);
         return;
       }
       if (req.status === "rejected") {
