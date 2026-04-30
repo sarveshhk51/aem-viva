@@ -96,6 +96,13 @@ function TestPage() {
   const [aheadOfMe, setAheadOfMe] = useState<number>(0);
   const [activeStudentName, setActiveStudentName] = useState<string | null>(null);
 
+  // Approval / pre-test countdown state
+  const [approvedAttemptId, setApprovedAttemptId] = useState<string | null>(null);
+  const [countdownActive, setCountdownActive] = useState(false);
+  const [countdownSec, setCountdownSec] = useState(30);
+  const [permState, setPermState] = useState<"idle" | "checking" | "granted" | "denied">("idle");
+  const [permError, setPermError] = useState<string | null>(null);
+
   // Attempt state
   const [starting, setStarting] = useState(false);
   const [attempt, setAttempt] = useState<ActiveAttempt | null>(null);
