@@ -775,6 +775,67 @@ function TestPage() {
 
   // Lobby
   if (queueTest && !attempt) {
+    // 30-second instruction + countdown screen (after Start Test clicked)
+    if (countdownActive) {
+      return (
+        <div className="fixed inset-0 z-40 bg-hero overflow-y-auto">
+          <div className="absolute inset-0 grid-pattern pointer-events-none" />
+          <div className="relative max-w-2xl mx-auto py-12 px-6 text-center">
+            <motion.div
+              key="countdown"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-3xl bg-background border border-border p-10 shadow-elevated"
+            >
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-medium mb-6">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
+                Get ready
+              </div>
+              <h2 className="font-display text-2xl font-semibold tracking-tight">
+                {queueTest.title}
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Your viva will begin automatically.
+              </p>
+
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={countdownSec}
+                  initial={{ scale: 0.85, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 1.15, opacity: 0 }}
+                  transition={{ duration: 0.35 }}
+                  className="my-10 font-display text-8xl font-semibold tracking-tight text-gradient tabular-nums"
+                >
+                  {countdownSec}
+                </motion.div>
+              </AnimatePresence>
+
+              <ul className="text-left text-sm text-muted-foreground space-y-2 max-w-md mx-auto">
+                <li className="flex gap-2"><span>⛶</span><span>Stay in fullscreen for the entire test.</span></li>
+                <li className="flex gap-2"><span>🚫</span><span>Do not switch tabs or applications.</span></li>
+                <li className="flex gap-2"><span>📷</span><span>Keep your camera and microphone active.</span></li>
+                <li className="flex gap-2"><span>🗣️</span><span>Provide clear, descriptive answers.</span></li>
+              </ul>
+
+              <button
+                onClick={() => {
+                  setCountdownActive(false);
+                  setApprovedAttemptId(null);
+                  setQueueTest(null);
+                }}
+                className="mt-8 text-xs text-muted-foreground hover:text-foreground"
+              >
+                Cancel
+              </button>
+            </motion.div>
+          </div>
+        </div>
+      );
+    }
+
+    const isApproved = !!approvedAttemptId;
+
     return (
       <div className="max-w-2xl mx-auto py-12 text-center">
         <motion.div
@@ -782,9 +843,11 @@ function TestPage() {
           animate={{ opacity: 1, y: 0 }}
           className="rounded-3xl bg-background border border-border p-10 shadow-elevated"
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent text-accent-foreground text-xs font-medium mb-6">
-            <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
-            Waiting room
+          <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium mb-6 ${
+            isApproved ? "bg-success/15 text-success" : "bg-accent text-accent-foreground"
+          }`}>
+            <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${isApproved ? "bg-success" : "bg-primary"}`} />
+            {isApproved ? "Approved" : "Waiting room"}
           </div>
           <h2 className="font-display text-3xl font-semibold tracking-tight">
             {queueTest.title}
@@ -792,16 +855,29 @@ function TestPage() {
           <p className="mt-2 text-muted-foreground">{queueTest.classroom_name}</p>
 
           <div className="mt-10">
-            <div className="font-display text-7xl font-semibold tracking-tight text-gradient">
-              {aheadOfMe === 0 && myPos !== null ? "You're up" : `#${(myPos ?? 0)}`}
-            </div>
-            <p className="mt-3 text-sm text-muted-foreground">
-              {activeStudentName
-                ? `${activeStudentName} is taking the viva now.`
-                : aheadOfMe === 0
-                  ? "Starting your viva…"
-                  : `${aheadOfMe} student${aheadOfMe === 1 ? "" : "s"} ahead of you.`}
-            </p>
+            {isApproved ? (
+              <>
+                <div className="font-display text-5xl font-semibold tracking-tight text-gradient">
+                  You're approved
+                </div>
+                <p className="mt-3 text-sm text-muted-foreground">
+                  Faculty has approved you. Click <strong>Start Test</strong> when you're ready.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="font-display text-7xl font-semibold tracking-tight text-gradient">
+                  {aheadOfMe === 0 && myPos !== null ? "You're up" : `#${(myPos ?? 0)}`}
+                </div>
+                <p className="mt-3 text-sm text-muted-foreground">
+                  {activeStudentName
+                    ? `${activeStudentName} is taking the viva now.`
+                    : aheadOfMe === 0
+                      ? "Awaiting faculty approval…"
+                      : `${aheadOfMe} student${aheadOfMe === 1 ? "" : "s"} ahead of you.`}
+                </p>
+              </>
+            )}
           </div>
 
           <div className="mt-10 grid grid-cols-3 gap-3 text-xs text-muted-foreground">
@@ -810,8 +886,35 @@ function TestPage() {
             <Tip icon="⛶" label="Fullscreen on start" />
           </div>
 
+          {isApproved && (
+            <div className="mt-8 space-y-3">
+              <button
+                onClick={() => void beginPreTest()}
+                disabled={permState === "checking" || starting}
+                className="w-full text-sm font-semibold px-5 py-3 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {permState === "checking" ? "Checking permissions…" : "Start Test →"}
+              </button>
+              {permState === "denied" && permError && (
+                <div className="rounded-xl border border-destructive/40 bg-destructive/10 text-destructive px-4 py-3 text-xs text-left">
+                  <div className="font-semibold mb-1">Permission required</div>
+                  <p>{permError}</p>
+                  <button
+                    onClick={() => void beginPreTest()}
+                    className="mt-2 text-xs font-semibold underline"
+                  >
+                    Retry permission
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
-            onClick={() => setQueueTest(null)}
+            onClick={() => {
+              setQueueTest(null);
+              setApprovedAttemptId(null);
+            }}
             disabled={starting}
             className="mt-8 text-xs text-muted-foreground hover:text-foreground"
           >
