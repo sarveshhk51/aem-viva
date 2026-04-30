@@ -133,24 +133,31 @@ export const evaluateAttemptQuestionFn = createServerFn({ method: "POST" })
     const { supabase } = context;
     const { data: aq, error } = await supabase
       .from("attempt_questions")
-      .select("id,attempt_id,question_id")
+      .select("id,attempt_id,question_id,prompt_snapshot,model_answer_snapshot")
       .eq("id", data.attemptQuestionId)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!aq) throw new Error("Answer slot not found");
 
-    const { data: q } = await supabaseAdmin
-      .from("questions")
-      .select("prompt,model_answer")
-      .eq("id", aq.question_id)
-      .single();
-    if (!q) throw new Error("Question missing");
+    // Prefer snapshotted text (RLS-safe). Fall back to questions table only if needed.
+    let prompt = aq.prompt_snapshot ?? "";
+    let modelAnswer = aq.model_answer_snapshot ?? "";
+    if (!prompt) {
+      const { data: q } = await supabaseAdmin
+        .from("questions")
+        .select("prompt,model_answer")
+        .eq("id", aq.question_id)
+        .single();
+      if (!q) throw new Error("Question missing");
+      prompt = q.prompt;
+      modelAnswer = q.model_answer ?? "";
+    }
 
     let result;
     try {
       result = await evaluateAnswer({
-        question: q.prompt,
-        modelAnswer: q.model_answer ?? "",
+        question: prompt,
+        modelAnswer,
         transcript: data.transcript,
       });
     } catch (e) {
@@ -169,6 +176,126 @@ export const evaluateAttemptQuestionFn = createServerFn({ method: "POST" })
       .eq("id", aq.id);
 
     return { ok: true as const, score: result.score, feedback: result.feedback };
+  });
+
+/* =====================================================================
+ * Submit an attempt: save all answers, evaluate each via AI, then
+ * call submit_attempt RPC which computes marks_awarded with the tiered
+ * rule (>=75% full, >=60% half, else 0).
+ * ===================================================================== */
+export const submitAndEvaluateAttemptFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    (d: {
+      attemptId: string;
+      answers: Array<{ attemptQuestionId: string; transcript: string }>;
+    }) => {
+      if (!d?.attemptId) throw new Error("attemptId required");
+      if (!Array.isArray(d.answers)) throw new Error("answers must be an array");
+      if (d.answers.length > 200) throw new Error("Too many answers");
+      const cleaned = d.answers.map((a) => ({
+        attemptQuestionId: String(a?.attemptQuestionId ?? ""),
+        transcript: String(a?.transcript ?? "").slice(0, 8000),
+      }));
+      return { attemptId: d.attemptId, answers: cleaned };
+    },
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+
+    // 1) Verify attempt belongs to caller and is still active.
+    const { data: attempt, error: attErr } = await supabase
+      .from("attempts")
+      .select("id,student_id,status,test_id")
+      .eq("id", data.attemptId)
+      .maybeSingle();
+    if (attErr) throw new Error(attErr.message);
+    if (!attempt) throw new Error("Attempt not found");
+    if (attempt.student_id !== userId) throw new Error("Forbidden");
+    if (attempt.status === "submitted") {
+      return { ok: true as const, alreadySubmitted: true };
+    }
+
+    // 2) Load attempt_questions with snapshot fields.
+    const { data: aqRows, error: aqErr } = await supabaseAdmin
+      .from("attempt_questions")
+      .select("id,prompt_snapshot,model_answer_snapshot")
+      .eq("attempt_id", data.attemptId);
+    if (aqErr) throw new Error(aqErr.message);
+    const aqMap = new Map<string, { prompt: string; model: string }>();
+    (aqRows ?? []).forEach((r) =>
+      aqMap.set(r.id, {
+        prompt: r.prompt_snapshot ?? "",
+        model: r.model_answer_snapshot ?? "",
+      }),
+    );
+
+    // 3) Persist transcripts immediately so we never lose student work.
+    await Promise.all(
+      data.answers.map((a) =>
+        supabaseAdmin
+          .from("attempt_questions")
+          .update({ transcript: a.transcript, answered_at: new Date().toISOString() })
+          .eq("id", a.attemptQuestionId)
+          .eq("attempt_id", data.attemptId),
+      ),
+    );
+
+    // 4) Evaluate every answer (parallel, capped concurrency).
+    const concurrency = 4;
+    const results: Array<{ id: string; score: number; feedback: string }> = [];
+    let cursor = 0;
+    async function worker() {
+      while (cursor < data.answers.length) {
+        const i = cursor++;
+        const a = data.answers[i];
+        const meta = aqMap.get(a.attemptQuestionId);
+        if (!meta) continue;
+        const transcript = a.transcript.trim();
+        if (transcript.length === 0) {
+          results.push({ id: a.attemptQuestionId, score: 0, feedback: "No answer provided." });
+          continue;
+        }
+        try {
+          const r = await evaluateAnswer({
+            question: meta.prompt,
+            modelAnswer: meta.model,
+            transcript,
+          });
+          results.push({ id: a.attemptQuestionId, score: r.score, feedback: r.feedback });
+        } catch (e) {
+          console.error("[submitAndEvaluate] eval failed", e);
+          results.push({
+            id: a.attemptQuestionId,
+            score: 0,
+            feedback: "AI evaluation failed — pending faculty review.",
+          });
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: concurrency }, worker));
+
+    // 5) Persist scores.
+    await Promise.all(
+      results.map((r) =>
+        supabaseAdmin
+          .from("attempt_questions")
+          .update({ ai_score: r.score, ai_feedback: r.feedback })
+          .eq("id", r.id),
+      ),
+    );
+
+    // 6) Finalize via RPC (uses caller's auth context so RLS check on attempt holds).
+    const { data: finalScore, error: rpcErr } = await supabase.rpc("submit_attempt", {
+      _attempt_id: data.attemptId,
+    });
+    if (rpcErr) throw new Error(rpcErr.message);
+
+    return {
+      ok: true as const,
+      alreadySubmitted: false,
+      score: typeof finalScore === "number" ? finalScore : Number(finalScore ?? 0),
+    };
   });
 
 /* =====================================================================
