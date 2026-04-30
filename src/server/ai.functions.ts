@@ -133,24 +133,31 @@ export const evaluateAttemptQuestionFn = createServerFn({ method: "POST" })
     const { supabase } = context;
     const { data: aq, error } = await supabase
       .from("attempt_questions")
-      .select("id,attempt_id,question_id")
+      .select("id,attempt_id,question_id,prompt_snapshot,model_answer_snapshot")
       .eq("id", data.attemptQuestionId)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!aq) throw new Error("Answer slot not found");
 
-    const { data: q } = await supabaseAdmin
-      .from("questions")
-      .select("prompt,model_answer")
-      .eq("id", aq.question_id)
-      .single();
-    if (!q) throw new Error("Question missing");
+    // Prefer snapshotted text (RLS-safe). Fall back to questions table only if needed.
+    let prompt = aq.prompt_snapshot ?? "";
+    let modelAnswer = aq.model_answer_snapshot ?? "";
+    if (!prompt) {
+      const { data: q } = await supabaseAdmin
+        .from("questions")
+        .select("prompt,model_answer")
+        .eq("id", aq.question_id)
+        .single();
+      if (!q) throw new Error("Question missing");
+      prompt = q.prompt;
+      modelAnswer = q.model_answer ?? "";
+    }
 
     let result;
     try {
       result = await evaluateAnswer({
-        question: q.prompt,
-        modelAnswer: q.model_answer ?? "",
+        question: prompt,
+        modelAnswer,
         transcript: data.transcript,
       });
     } catch (e) {
