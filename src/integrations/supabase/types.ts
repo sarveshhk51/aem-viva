@@ -44,15 +44,21 @@ export type Database = {
           ai_score: number | null
           answered_at: string | null
           attempt_id: string
+          difficulty_snapshot: string | null
           faculty_remark: string | null
           faculty_score: number | null
           id: string
           is_correct: boolean | null
+          marks_awarded: number | null
+          max_marks_snapshot: number
+          model_answer_snapshot: string | null
           order_index: number
+          prompt_snapshot: string | null
           question_id: string
           selected_index: number | null
           shuffled_correct_index: number | null
           shuffled_options: Json | null
+          topic_snapshot: string | null
           transcript: string | null
         }
         Insert: {
@@ -60,15 +66,21 @@ export type Database = {
           ai_score?: number | null
           answered_at?: string | null
           attempt_id: string
+          difficulty_snapshot?: string | null
           faculty_remark?: string | null
           faculty_score?: number | null
           id?: string
           is_correct?: boolean | null
+          marks_awarded?: number | null
+          max_marks_snapshot?: number
+          model_answer_snapshot?: string | null
           order_index: number
+          prompt_snapshot?: string | null
           question_id: string
           selected_index?: number | null
           shuffled_correct_index?: number | null
           shuffled_options?: Json | null
+          topic_snapshot?: string | null
           transcript?: string | null
         }
         Update: {
@@ -76,15 +88,21 @@ export type Database = {
           ai_score?: number | null
           answered_at?: string | null
           attempt_id?: string
+          difficulty_snapshot?: string | null
           faculty_remark?: string | null
           faculty_score?: number | null
           id?: string
           is_correct?: boolean | null
+          marks_awarded?: number | null
+          max_marks_snapshot?: number
+          model_answer_snapshot?: string | null
           order_index?: number
+          prompt_snapshot?: string | null
           question_id?: string
           selected_index?: number | null
           shuffled_correct_index?: number | null
           shuffled_options?: Json | null
+          topic_snapshot?: string | null
           transcript?: string | null
         }
         Relationships: [
