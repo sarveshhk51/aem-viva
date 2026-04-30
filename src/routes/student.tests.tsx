@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import {
-  evaluateAttemptQuestionFn,
+  submitAndEvaluateAttemptFn,
   analyzeSnapshotFn,
 } from "@/server/ai.functions";
 import {
@@ -40,9 +40,13 @@ interface AttemptQuestion {
   question_id: string;
   prompt: string;
   topic: string | null;
-  transcript: string | null;
-  ai_score: number | null;
-  ai_feedback: string | null;
+  difficulty: string | null;
+  max_marks: number;
+  /** Local working answer text (typing primary, mic secondary). */
+  answer: string;
+  /** Saved (persisted) answer text — used to detect dirty state. */
+  savedAnswer: string;
+  marked: boolean;
 }
 
 interface ActiveAttempt {
@@ -56,6 +60,18 @@ interface ActiveAttempt {
   proctorConfig: ProctorConfig;
 }
 
+interface SubmittedSummary {
+  score: number | null;
+  questions: Array<{
+    prompt: string;
+    answer: string;
+    ai_score: number | null;
+    ai_feedback: string | null;
+    marks_awarded: number | null;
+    max_marks: number;
+  }>;
+}
+
 type ViolationType = "tab_switch" | "blur" | "fullscreen_exit" | "other";
 
 // ------------ Web Speech wrapper ------------
@@ -67,7 +83,12 @@ interface SpeechRecognitionLike {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
-  onresult: ((e: { resultIndex: number; results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean; length: number }> }) => void) | null;
+  onresult:
+    | ((e: {
+        resultIndex: number;
+        results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean; length: number }>;
+      }) => void)
+    | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -109,16 +130,15 @@ function TestPage() {
   const [idx, setIdx] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [submitted, setSubmitted] = useState(false);
-  const [score, setScore] = useState<number | null>(null);
+  const [submittedSummary, setSubmittedSummary] = useState<SubmittedSummary | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [paused, setPaused] = useState(false);
   const [locked, setLocked] = useState(false);
 
-  // Voice state
+  // Voice state — appends to current question's answer
   const [listening, setListening] = useState(false);
-  const [liveTranscript, setLiveTranscript] = useState("");
-  const [evaluating, setEvaluating] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const finalRef = useRef<string>("");
+  const interimRef = useRef<string>("");
 
   // Webcam
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -134,6 +154,7 @@ function TestPage() {
 
   const attemptRef = useRef<ActiveAttempt | null>(null);
   const submittedRef = useRef(false);
+  const idxRef = useRef(0);
 
   // ----- Load published tests -----
   const reloadTests = useCallback(async () => {
@@ -159,7 +180,7 @@ function TestPage() {
     const { data: t } = await supabase
       .from("tests")
       .select(
-        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status"
+        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status",
       )
       .in("classroom_id", ids)
       .eq("status", "published")
@@ -175,7 +196,7 @@ function TestPage() {
         duration_minutes: row.duration_minutes,
         questions_per_student: row.questions_per_student,
         pool_size: (row.pool_question_ids ?? []).length,
-      }))
+      })),
     );
     setLoading(false);
   }, [user]);
@@ -190,7 +211,7 @@ function TestPage() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "tests" },
-        () => void reloadTests()
+        () => void reloadTests(),
       )
       .subscribe();
     return () => {
@@ -204,6 +225,9 @@ function TestPage() {
   useEffect(() => {
     submittedRef.current = submitted;
   }, [submitted]);
+  useEffect(() => {
+    idxRef.current = idx;
+  }, [idx]);
 
   // ----- Start request subscription (faculty approval flow) -----
   const refreshQueue = useCallback(
@@ -226,7 +250,6 @@ function TestPage() {
       }
 
       if (req.status === "approved" && req.attempt_id && queueTest) {
-        // Do NOT auto-start. Surface "Start Test" button; student must click.
         setApprovedAttemptId(req.attempt_id);
         setMyPos(null);
         setAheadOfMe(0);
@@ -243,7 +266,6 @@ function TestPage() {
         return;
       }
 
-      // pending — count other pending requests ahead
       const { data: pendingRows } = await supabase
         .from("start_requests")
         .select("id,requested_at")
@@ -257,7 +279,7 @@ function TestPage() {
       setActiveStudentName(null);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user, queueTest]
+    [user, queueTest],
   );
 
   useEffect(() => {
@@ -267,8 +289,13 @@ function TestPage() {
       .channel(`start-requests-${queueTest.id}`)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "start_requests", filter: `test_id=eq.${queueTest.id}` },
-        () => void refreshQueue(queueTest.id)
+        {
+          event: "*",
+          schema: "public",
+          table: "start_requests",
+          filter: `test_id=eq.${queueTest.id}`,
+        },
+        () => void refreshQueue(queueTest.id),
       )
       .subscribe();
     return () => {
@@ -336,7 +363,12 @@ function TestPage() {
       .channel(`attempt-${attempt.id}`)
       .on(
         "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "attempts", filter: `id=eq.${attempt.id}` },
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "attempts",
+          filter: `id=eq.${attempt.id}`,
+        },
         (payload) => {
           const newRow = payload.new as { status: ActiveAttempt["status"] };
           if (newRow.status === "in_progress") {
@@ -347,7 +379,7 @@ function TestPage() {
             setPaused(false);
             toast.error("Faculty denied resume — attempt locked.");
           }
-        }
+        },
       )
       .subscribe();
     return () => {
@@ -363,7 +395,6 @@ function TestPage() {
 
     (async () => {
       try {
-        // Request BOTH camera and mic — both are mandatory for viva.
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { width: 320, height: 240 },
           audio: true,
@@ -375,11 +406,10 @@ function TestPage() {
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          videoRef.current.muted = true; // prevent echo
+          videoRef.current.muted = true;
           await videoRef.current.play().catch(() => undefined);
         }
 
-        // Start in-browser proctor with the test's configured sampling.
         if (videoRef.current) {
           const proctor = new Proctor({
             attemptId: attempt.id,
@@ -402,16 +432,16 @@ function TestPage() {
               toast.error(`Auto-submitted: ${reason}`);
               submittedRef.current = true;
               setSubmitted(true);
-              setScore(0);
+              setSubmittedSummary({ score: 0, questions: [] });
             },
           });
           proctorRef.current = proctor;
           void proctor.start();
         }
 
-        // Server-side snapshot backup every 30s (faculty live-view feed).
-        snapTimer = setInterval(() => void captureAndUpload(), 30000);
-        setTimeout(() => void captureAndUpload(), 6000);
+        // Faculty live-view snapshots: every ~3 seconds.
+        snapTimer = setInterval(() => void captureAndUpload(), 3000);
+        setTimeout(() => void captureAndUpload(), 1500);
       } catch (err) {
         const e = err as DOMException;
         const msg =
@@ -419,7 +449,6 @@ function TestPage() {
             ? "Camera and microphone access are required to take this viva."
             : "Failed to access camera/microphone. Please check device permissions.";
         toast.error(msg);
-        // Block the attempt — bring student back to lobby.
         setAttempt(null);
       }
     })();
@@ -446,25 +475,31 @@ function TestPage() {
     const ctx = c.getContext("2d");
     if (!ctx) return;
     ctx.drawImage(v, 0, 0, 320, 240);
-    const dataUrl = c.toDataURL("image/jpeg", 0.6);
+    const dataUrl = c.toDataURL("image/jpeg", 0.55);
     const blob = await (await fetch(dataUrl)).blob();
     const path = `${user.id}/${a.id}/${Date.now()}.jpg`;
 
-    // Retry upload with exponential backoff so a transient drop doesn't kill
-    // the faculty live-view feed.
+    // 1) Upload to storage with retry.
     let uploaded = false;
     for (let i = 0; i < 3 && !uploaded; i++) {
       const { error: upErr } = await supabase.storage
         .from("viva-snapshots")
-        .upload(path, blob, { contentType: "image/jpeg" });
+        .upload(path, blob, { contentType: "image/jpeg", upsert: false });
       if (!upErr) {
         uploaded = true;
         break;
       }
-      await new Promise((r) => setTimeout(r, 600 * Math.pow(2, i)));
+      await new Promise((r) => setTimeout(r, 400 * Math.pow(2, i)));
     }
     if (!uploaded) return;
 
+    // 2) Insert DB row so faculty's realtime subscription fires.
+    await supabase.from("attempt_snapshots").insert({
+      attempt_id: a.id,
+      storage_path: path,
+    });
+
+    // 3) Best-effort vision verdict (separate, may fail silently).
     try {
       await analyzeSnapshotFn({
         data: { attemptId: a.id, imageDataUrl: dataUrl },
@@ -474,26 +509,30 @@ function TestPage() {
     }
   };
 
-  // ----- Speech recognition controls -----
+  // ----- Speech recognition (appends to current question's answer) -----
   const startListening = () => {
     const rec = recognitionRef.current ?? getSpeechRecognition();
     if (!rec) {
-      toast.error("Speech recognition unsupported. Use Chrome or Edge.");
+      toast.error("Speech recognition unsupported. Use Chrome or Edge, or type your answer.");
       return;
     }
-    finalRef.current = "";
-    setLiveTranscript("");
+    interimRef.current = "";
     rec.onresult = (e) => {
       let interim = "";
-      let final = finalRef.current;
+      let finalChunk = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
         const txt = res[0].transcript;
-        if (res.isFinal) final += txt + " ";
+        if (res.isFinal) finalChunk += txt;
         else interim += txt;
       }
-      finalRef.current = final;
-      setLiveTranscript(final + interim);
+      if (finalChunk) {
+        // Append finalized chunk to the current answer.
+        appendToAnswer(finalChunk);
+      }
+      interimRef.current = interim;
+      // Force re-render so interim shows under textarea.
+      setListening((v) => v);
     };
     rec.onerror = (e) => {
       if (e.error !== "no-speech" && e.error !== "aborted") {
@@ -501,7 +540,6 @@ function TestPage() {
       }
     };
     rec.onend = () => {
-      // Auto-restart while user is "listening" to keep continuous capture
       if (recognitionRef.current && listening) {
         try {
           rec.start();
@@ -521,6 +559,7 @@ function TestPage() {
 
   const stopListening = () => {
     setListening(false);
+    interimRef.current = "";
     const rec = recognitionRef.current;
     if (rec) {
       rec.onend = null;
@@ -532,17 +571,28 @@ function TestPage() {
     }
   };
 
+  const appendToAnswer = (chunk: string) => {
+    setAttempt((cur) => {
+      if (!cur) return cur;
+      const i = idxRef.current;
+      const qs = cur.questions.slice();
+      const q = qs[i];
+      if (!q) return cur;
+      const sep = q.answer && !q.answer.endsWith(" ") ? " " : "";
+      qs[i] = { ...q, answer: q.answer + sep + chunk.trim() + " " };
+      return { ...cur, questions: qs };
+    });
+  };
+
   // ----- Begin attempt (called once faculty approves the start request) -----
   const beginAttempt = async (test: PublishedTest, attemptId: string) => {
     setStarting(true);
     try {
-      // PRE-FLIGHT: verify camera + mic before any DB load or fullscreen.
       try {
         const probe = await navigator.mediaDevices.getUserMedia({
           video: true,
           audio: true,
         });
-        // Stop probe immediately — proctor effect will reacquire.
         probe.getTracks().forEach((t) => t.stop());
       } catch (err) {
         const e = err as DOMException;
@@ -567,7 +617,6 @@ function TestPage() {
         .single();
       if (!attemptRow) throw new Error("Attempt not found");
 
-      // Load this test's proctor configuration (defaults applied if columns are null).
       const { data: testRow } = await supabase
         .from("tests")
         .select("proctor_fps,proctor_resize,proctor_confidence")
@@ -576,33 +625,42 @@ function TestPage() {
       const proctorConfig: ProctorConfig = {
         fps: Number(testRow?.proctor_fps ?? DEFAULT_PROCTOR_CONFIG.fps),
         resize: Number(testRow?.proctor_resize ?? DEFAULT_PROCTOR_CONFIG.resize),
-        confidence: Number(testRow?.proctor_confidence ?? DEFAULT_PROCTOR_CONFIG.confidence),
+        confidence: Number(
+          testRow?.proctor_confidence ?? DEFAULT_PROCTOR_CONFIG.confidence,
+        ),
       };
 
+      // Use snapshot columns — these are RLS-readable by the student.
       const { data: aqRows } = await supabase
         .from("attempt_questions")
-        .select("id,order_index,question_id,transcript,ai_score,ai_feedback")
+        .select(
+          "id,order_index,question_id,prompt_snapshot,topic_snapshot,difficulty_snapshot,max_marks_snapshot,transcript",
+        )
         .eq("attempt_id", attemptId)
         .order("order_index", { ascending: true });
 
-      const qIds = (aqRows ?? []).map((r) => r.question_id);
-      const { data: qRows } = await supabase
-        .from("questions")
-        .select("id,prompt,topic")
-        .in("id", qIds);
-      const qMap = new Map<string, { prompt: string; topic: string | null }>();
-      (qRows ?? []).forEach((q) => qMap.set(q.id, { prompt: q.prompt, topic: q.topic }));
+      const questions: AttemptQuestion[] = (aqRows ?? []).map((r) => {
+        const prompt = (r.prompt_snapshot ?? "").trim();
+        const saved = r.transcript ?? "";
+        return {
+          id: r.id,
+          order_index: r.order_index,
+          question_id: r.question_id,
+          prompt: prompt || "Question text unavailable. Please notify your faculty.",
+          topic: r.topic_snapshot ?? null,
+          difficulty: r.difficulty_snapshot ?? null,
+          max_marks: Number(r.max_marks_snapshot ?? 10),
+          answer: saved,
+          savedAnswer: saved,
+          marked: false,
+        };
+      });
 
-      const questions: AttemptQuestion[] = (aqRows ?? []).map((r) => ({
-        id: r.id,
-        order_index: r.order_index,
-        question_id: r.question_id,
-        prompt: qMap.get(r.question_id)?.prompt ?? "(missing)",
-        topic: qMap.get(r.question_id)?.topic ?? null,
-        transcript: r.transcript,
-        ai_score: r.ai_score === null ? null : Number(r.ai_score),
-        ai_feedback: r.ai_feedback,
-      }));
+      if (questions.length === 0) {
+        toast.error("No questions assigned to this attempt. Contact your faculty.");
+        setStarting(false);
+        return;
+      }
 
       setAttempt({
         id: attemptRow.id,
@@ -618,7 +676,7 @@ function TestPage() {
       setPaused(false);
       setLocked(false);
       setSubmitted(false);
-      setScore(null);
+      setSubmittedSummary(null);
       setQueueTest(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to start");
@@ -627,7 +685,7 @@ function TestPage() {
     }
   };
 
-  // ----- Request to start (from list) -----
+  // ----- Request to start -----
   const joinQueue = async (test: PublishedTest) => {
     const { error } = await supabase.rpc("request_test_start", { _test_id: test.id });
     if (error) {
@@ -641,7 +699,6 @@ function TestPage() {
     setPermError(null);
   };
 
-  // ----- Pre-test: probe permissions, then start 30s countdown -----
   const requestPermissions = async (): Promise<boolean> => {
     setPermState("checking");
     setPermError(null);
@@ -670,7 +727,6 @@ function TestPage() {
     setCountdownActive(true);
   };
 
-  // Countdown ticker — when reaches 0, fullscreen + start the attempt.
   useEffect(() => {
     if (!countdownActive) return;
     if (countdownSec <= 0) {
@@ -685,84 +741,131 @@ function TestPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [countdownActive, countdownSec]);
 
-
-  // ----- Submit answer for current question -----
-  const submitAnswer = async () => {
-    const a = attemptRef.current;
-    if (!a) return;
-    const q = a.questions[idx];
-    if (!q) return;
-    const transcript = (finalRef.current || liveTranscript).trim();
-    if (transcript.length === 0) {
-      toast.error("Please speak your answer first.");
-      return;
-    }
-    stopListening();
-    setEvaluating(true);
-    try {
-      const res = await evaluateAttemptQuestionFn({
-        data: { attemptQuestionId: q.id, transcript },
-      });
-      if (!res.ok) {
-        toast.error(res.error);
-        setEvaluating(false);
-        return;
-      }
-      setAttempt((cur) =>
-        cur
-          ? {
-              ...cur,
-              questions: cur.questions.map((qq, i) =>
-                i === idx
-                  ? {
-                      ...qq,
-                      transcript,
-                      ai_score: res.score,
-                      ai_feedback: res.feedback,
-                    }
-                  : qq
-              ),
-            }
-          : cur
-      );
-      // Move on
-      if (idx + 1 >= a.questions.length) {
-        await submitAttempt(false);
-      } else {
-        setIdx((i) => i + 1);
-        setLiveTranscript("");
-        finalRef.current = "";
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Evaluation failed");
-    } finally {
-      setEvaluating(false);
-    }
+  // ----- Per-question editing -----
+  const setCurrentAnswer = (text: string) => {
+    setAttempt((cur) => {
+      if (!cur) return cur;
+      const qs = cur.questions.slice();
+      const q = qs[idxRef.current];
+      if (!q) return cur;
+      qs[idxRef.current] = { ...q, answer: text };
+      return { ...cur, questions: qs };
+    });
+  };
+  const clearCurrent = () => {
+    if (listening) stopListening();
+    setCurrentAnswer("");
+  };
+  const toggleMark = () => {
+    setAttempt((cur) => {
+      if (!cur) return cur;
+      const qs = cur.questions.slice();
+      const q = qs[idxRef.current];
+      if (!q) return cur;
+      qs[idxRef.current] = { ...q, marked: !q.marked };
+      return { ...cur, questions: qs };
+    });
   };
 
+  // ----- Autosave (debounced) -----
+  const lastSavedRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (!attempt || submitted || locked) return;
+    const t = setTimeout(() => {
+      const a = attemptRef.current;
+      if (!a) return;
+      a.questions.forEach((q) => {
+        const last = lastSavedRef.current.get(q.id) ?? q.savedAnswer;
+        if (q.answer !== last) {
+          void supabase
+            .from("attempt_questions")
+            .update({ transcript: q.answer })
+            .eq("id", q.id);
+          lastSavedRef.current.set(q.id, q.answer);
+        }
+      });
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [attempt, submitted, locked]);
+
+  // Save on navigation away from a question (immediate).
+  const goTo = (newIdx: number) => {
+    if (listening) stopListening();
+    const a = attemptRef.current;
+    if (a) {
+      const q = a.questions[idxRef.current];
+      if (q && q.answer !== q.savedAnswer) {
+        void supabase
+          .from("attempt_questions")
+          .update({ transcript: q.answer })
+          .eq("id", q.id);
+        lastSavedRef.current.set(q.id, q.answer);
+        // Optimistically update savedAnswer.
+        setAttempt((cur) =>
+          cur
+            ? {
+                ...cur,
+                questions: cur.questions.map((qq) =>
+                  qq.id === q.id ? { ...qq, savedAnswer: qq.answer } : qq,
+                ),
+              }
+            : cur,
+        );
+      }
+    }
+    setIdx(Math.max(0, Math.min((a?.questions.length ?? 1) - 1, newIdx)));
+  };
+
+  // ----- Submit attempt -----
   const submitAttempt = async (auto = false) => {
     const a = attemptRef.current;
     if (!a || submittedRef.current) return;
     submittedRef.current = true;
-    setSubmitted(true);
-    stopListening();
-    const { data, error } = await supabase.rpc("submit_attempt", {
-      _attempt_id: a.id,
-    });
-    if (error) {
-      toast.error(error.message);
-      submittedRef.current = false;
-      setSubmitted(false);
-      return;
-    }
-    setScore(typeof data === "number" ? data : Number(data));
-    if (auto) toast.info("Time's up — auto submitted.");
-    if (document.fullscreenElement) {
-      try {
-        await document.exitFullscreen();
-      } catch {
-        /* ignore */
+    setSubmitting(true);
+    if (listening) stopListening();
+    try {
+      const res = await submitAndEvaluateAttemptFn({
+        data: {
+          attemptId: a.id,
+          answers: a.questions.map((q) => ({
+            attemptQuestionId: q.id,
+            transcript: q.answer.trim(),
+          })),
+        },
+      });
+      // Pull the per-question results back from DB for the summary.
+      const { data: rows } = await supabase
+        .from("attempt_questions")
+        .select(
+          "id,order_index,prompt_snapshot,transcript,ai_score,ai_feedback,marks_awarded,max_marks_snapshot",
+        )
+        .eq("attempt_id", a.id)
+        .order("order_index", { ascending: true });
+      setSubmittedSummary({
+        score: res.ok ? (res.score ?? null) : null,
+        questions: (rows ?? []).map((r) => ({
+          prompt: r.prompt_snapshot ?? "",
+          answer: r.transcript ?? "",
+          ai_score: r.ai_score === null ? null : Number(r.ai_score),
+          ai_feedback: r.ai_feedback,
+          marks_awarded: r.marks_awarded === null ? null : Number(r.marks_awarded),
+          max_marks: Number(r.max_marks_snapshot ?? 10),
+        })),
+      });
+      setSubmitted(true);
+      if (auto) toast.info("Time's up — auto submitted.");
+      if (document.fullscreenElement) {
+        try {
+          await document.exitFullscreen();
+        } catch {
+          /* ignore */
+        }
       }
+    } catch (err) {
+      submittedRef.current = false;
+      toast.error(err instanceof Error ? err.message : "Submission failed");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -775,7 +878,6 @@ function TestPage() {
 
   // Lobby
   if (queueTest && !attempt) {
-    // 30-second instruction + countdown screen (after Start Test clicked)
     if (countdownActive) {
       return (
         <div className="fixed inset-0 z-40 bg-hero overflow-y-auto">
@@ -812,10 +914,10 @@ function TestPage() {
               </AnimatePresence>
 
               <ul className="text-left text-sm text-muted-foreground space-y-2 max-w-md mx-auto">
-                <li className="flex gap-2"><span>⛶</span><span>Stay in fullscreen for the entire test.</span></li>
-                <li className="flex gap-2"><span>🚫</span><span>Do not switch tabs or applications.</span></li>
-                <li className="flex gap-2"><span>📷</span><span>Keep your camera and microphone active.</span></li>
-                <li className="flex gap-2"><span>🗣️</span><span>Provide clear, descriptive answers.</span></li>
+                <li>Stay in fullscreen for the entire test.</li>
+                <li>Do not switch tabs or applications.</li>
+                <li>Keep your camera and microphone active.</li>
+                <li>Type or speak clear, descriptive answers.</li>
               </ul>
 
               <button
@@ -843,10 +945,16 @@ function TestPage() {
           animate={{ opacity: 1, y: 0 }}
           className="rounded-3xl bg-background border border-border p-10 shadow-elevated"
         >
-          <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium mb-6 ${
-            isApproved ? "bg-success/15 text-success" : "bg-accent text-accent-foreground"
-          }`}>
-            <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${isApproved ? "bg-success" : "bg-primary"}`} />
+          <div
+            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium mb-6 ${
+              isApproved ? "bg-success/15 text-success" : "bg-accent text-accent-foreground"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full animate-pulse ${
+                isApproved ? "bg-success" : "bg-primary"
+              }`}
+            />
             {isApproved ? "Approved" : "Waiting room"}
           </div>
           <h2 className="font-display text-3xl font-semibold tracking-tight">
@@ -861,19 +969,20 @@ function TestPage() {
                   You're approved
                 </div>
                 <p className="mt-3 text-sm text-muted-foreground">
-                  Faculty has approved you. Click <strong>Start Test</strong> when you're ready.
+                  Faculty has approved you. Click <strong>Start Test</strong> when you're
+                  ready.
                 </p>
               </>
             ) : (
               <>
                 <div className="font-display text-7xl font-semibold tracking-tight text-gradient">
-                  {aheadOfMe === 0 && myPos !== null ? "You're up" : `#${(myPos ?? 0)}`}
+                  {aheadOfMe === 0 && myPos !== null ? "You're up" : `#${myPos ?? 0}`}
                 </div>
                 <p className="mt-3 text-sm text-muted-foreground">
                   {activeStudentName
                     ? `${activeStudentName} is taking the viva now.`
                     : aheadOfMe === 0
-                      ? "Awaiting faculty approval…"
+                      ? "Awaiting faculty approval."
                       : `${aheadOfMe} student${aheadOfMe === 1 ? "" : "s"} ahead of you.`}
                 </p>
               </>
@@ -881,9 +990,9 @@ function TestPage() {
           </div>
 
           <div className="mt-10 grid grid-cols-3 gap-3 text-xs text-muted-foreground">
-            <Tip icon="🎤" label="Mic ready" />
-            <Tip icon="📷" label="Camera ready" />
-            <Tip icon="⛶" label="Fullscreen on start" />
+            <Tip label="Mic ready" />
+            <Tip label="Camera ready" />
+            <Tip label="Fullscreen on start" />
           </div>
 
           {isApproved && (
@@ -893,7 +1002,7 @@ function TestPage() {
                 disabled={permState === "checking" || starting}
                 className="w-full text-sm font-semibold px-5 py-3 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
-                {permState === "checking" ? "Checking permissions…" : "Start Test →"}
+                {permState === "checking" ? "Checking permissions…" : "Start Test"}
               </button>
               {permState === "denied" && permError && (
                 <div className="rounded-xl border border-destructive/40 bg-destructive/10 text-destructive px-4 py-3 text-xs text-left">
@@ -959,16 +1068,16 @@ function TestPage() {
                     </p>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                    <span>🎤 {t.questions_per_student} viva questions</span>
-                    <span>⏱ {t.duration_minutes} min</span>
-                    <span>🎲 Pool of {t.pool_size}</span>
+                    <span>{t.questions_per_student} viva questions</span>
+                    <span>{t.duration_minutes} min</span>
+                    <span>Pool of {t.pool_size}</span>
                   </div>
                 </div>
                 <button
                   onClick={() => joinQueue(t)}
                   className="text-sm font-medium px-5 py-2.5 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
                 >
-                  Join queue →
+                  Join queue
                 </button>
               </motion.div>
             ))}
@@ -980,8 +1089,13 @@ function TestPage() {
 
   // Submitted summary
   if (submitted) {
+    const summary = submittedSummary;
+    const totalAwarded =
+      summary?.questions.reduce((sum, q) => sum + (q.marks_awarded ?? 0), 0) ?? 0;
+    const totalPossible =
+      summary?.questions.reduce((sum, q) => sum + q.max_marks, 0) ?? 0;
     return (
-      <div className="max-w-2xl mx-auto py-8">
+      <div className="max-w-3xl mx-auto py-8">
         <div className="text-center mb-8">
           <motion.div
             initial={{ scale: 0.9, opacity: 0 }}
@@ -990,30 +1104,59 @@ function TestPage() {
             className="mx-auto h-20 w-20 rounded-full bg-success/15 text-success flex items-center justify-center mb-6"
           >
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-              <path d="M5 12l5 5L20 7" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M5 12l5 5L20 7"
+                stroke="currentColor"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
           </motion.div>
-          <h2 className="font-display text-3xl font-semibold tracking-tight">Viva complete</h2>
-          <p className="mt-2 text-muted-foreground">Your responses have been evaluated and sent to faculty.</p>
-          <div className="mt-8 rounded-3xl bg-background border border-border p-8">
-            <div className="text-xs text-muted-foreground">AI score</div>
-            <div className="font-display text-6xl font-semibold tracking-tight text-gradient mt-1">
-              {score !== null ? `${Math.round(score)}%` : "—"}
+          <h2 className="font-display text-3xl font-semibold tracking-tight">
+            Test submitted successfully
+          </h2>
+          <p className="mt-2 text-muted-foreground">
+            Your answers have been evaluated. Faculty will review and publish results.
+          </p>
+          <div className="mt-8 grid sm:grid-cols-2 gap-3 max-w-md mx-auto">
+            <div className="rounded-2xl bg-background border border-border p-6">
+              <div className="text-xs text-muted-foreground">AI score</div>
+              <div className="font-display text-4xl font-semibold tracking-tight text-gradient mt-1">
+                {summary?.score !== null && summary?.score !== undefined
+                  ? `${Math.round(summary.score)}%`
+                  : "—"}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-background border border-border p-6">
+              <div className="text-xs text-muted-foreground">Marks awarded</div>
+              <div className="font-display text-4xl font-semibold tracking-tight mt-1">
+                {totalAwarded.toFixed(1)}
+                <span className="text-base text-muted-foreground"> / {totalPossible}</span>
+              </div>
             </div>
           </div>
         </div>
         <div className="space-y-3">
-          {attempt.questions.map((q, i) => (
-            <div key={q.id} className="rounded-2xl bg-background border border-border p-5">
+          {summary?.questions.map((q, i) => (
+            <div key={i} className="rounded-2xl bg-background border border-border p-5">
               <div className="flex items-center justify-between gap-3 mb-2">
                 <div className="text-xs text-muted-foreground">Question {i + 1}</div>
-                <div className="text-xs font-semibold">
-                  {q.ai_score !== null ? `${Math.round(q.ai_score)}%` : "—"}
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
+                    AI {q.ai_score !== null ? `${Math.round(q.ai_score)}%` : "—"}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-foreground text-primary-foreground font-medium">
+                    {q.marks_awarded !== null ? q.marks_awarded.toFixed(1) : "0"} /{" "}
+                    {q.max_marks}
+                  </span>
                 </div>
               </div>
               <p className="text-sm font-medium">{q.prompt}</p>
-              {q.transcript && (
-                <p className="mt-3 text-sm text-muted-foreground italic">"{q.transcript}"</p>
+              {q.answer && (
+                <p className="mt-3 text-sm text-muted-foreground italic whitespace-pre-wrap">
+                  "{q.answer}"
+                </p>
               )}
               {q.ai_feedback && (
                 <p className="mt-2 text-xs text-muted-foreground">{q.ai_feedback}</p>
@@ -1024,6 +1167,7 @@ function TestPage() {
         <button
           onClick={() => {
             setAttempt(null);
+            setSubmittedSummary(null);
             void reloadTests();
           }}
           className="mt-8 mx-auto block text-sm font-medium px-4 py-2.5 rounded-xl bg-background border border-border hover:border-foreground/30"
@@ -1039,11 +1183,21 @@ function TestPage() {
       <div className="max-w-xl mx-auto py-8 text-center">
         <div className="mx-auto h-20 w-20 rounded-full bg-destructive/15 text-destructive flex items-center justify-center mb-6">
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-            <path d="M5 11V7a7 7 0 0114 0v4M5 11h14v10H5z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path
+              d="M5 11V7a7 7 0 0114 0v4M5 11h14v10H5z"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           </svg>
         </div>
-        <h2 className="font-display text-3xl font-semibold tracking-tight">Attempt locked</h2>
-        <p className="mt-2 text-muted-foreground">Your faculty denied the resume request. Please contact them.</p>
+        <h2 className="font-display text-3xl font-semibold tracking-tight">
+          Attempt locked
+        </h2>
+        <p className="mt-2 text-muted-foreground">
+          Your faculty denied the resume request. Please contact them.
+        </p>
         <button
           onClick={() => setAttempt(null)}
           className="mt-8 text-sm font-medium px-4 py-2.5 rounded-xl bg-background border border-border"
@@ -1054,35 +1208,41 @@ function TestPage() {
     );
   }
 
-  // Active viva
+  // Active viva — descriptive layout
   const currentQ = attempt.questions[idx];
-  const progress = ((idx + (currentQ?.ai_score !== null ? 1 : 0)) / attempt.questions.length) * 100;
+  const answeredCount = attempt.questions.filter((q) => q.answer.trim().length > 0).length;
+  const isLast = idx + 1 >= attempt.questions.length;
+  const interim = listening ? interimRef.current : "";
 
   return (
     <div className="fixed inset-0 bg-hero z-40 overflow-y-auto">
       <div className="absolute inset-0 grid-pattern pointer-events-none" />
 
       {/* Top bar */}
-      <div className="relative px-6 py-4 flex items-center justify-between border-b border-border bg-background/80 backdrop-blur-md sticky top-0 z-10">
+      <div className="relative px-6 py-3 flex items-center justify-between border-b border-border bg-background/90 backdrop-blur-md sticky top-0 z-10">
         <div className="flex items-center gap-4 min-w-0">
           <div className="font-display font-semibold truncate">{attempt.title}</div>
           <span className="text-xs text-muted-foreground">
             Q {idx + 1} / {attempt.questions.length}
           </span>
+          <span className="text-xs text-muted-foreground hidden sm:inline">
+            Answered {answeredCount}
+          </span>
         </div>
         <div className="flex items-center gap-4">
-          <div className="text-sm font-mono tabular-nums">{fmt(secondsLeft)}</div>
+          <div className="text-sm font-mono tabular-nums px-3 py-1 rounded-md bg-secondary">
+            {fmt(secondsLeft)}
+          </div>
           <span className="h-2 w-2 rounded-full bg-destructive animate-pulse" />
           <span className="text-xs text-muted-foreground">REC</span>
+          <button
+            onClick={() => void submitAttempt(false)}
+            disabled={submitting}
+            className="text-xs font-semibold px-4 py-2 rounded-lg bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+          >
+            {submitting ? "Submitting…" : "Submit test"}
+          </button>
         </div>
-      </div>
-      {/* Progress */}
-      <div className="relative h-1 bg-secondary">
-        <motion.div
-          className="h-full bg-foreground"
-          animate={{ width: `${progress}%` }}
-          transition={{ duration: 0.4 }}
-        />
       </div>
 
       {/* Paused overlay */}
@@ -1095,9 +1255,6 @@ function TestPage() {
             className="absolute inset-0 z-30 bg-background/95 backdrop-blur-sm flex items-center justify-center p-6"
           >
             <div className="max-w-md text-center">
-              <div className="mx-auto h-16 w-16 rounded-full bg-warning/20 text-warning-foreground flex items-center justify-center mb-4">
-                ⏸
-              </div>
               <h3 className="font-display text-2xl font-semibold">Viva paused</h3>
               <p className="mt-2 text-sm text-muted-foreground">
                 A violation was detected. Awaiting faculty approval to resume.
@@ -1107,131 +1264,236 @@ function TestPage() {
         )}
       </AnimatePresence>
 
-      {/* Question */}
-      <div className="relative max-w-3xl mx-auto px-6 py-12">
-        {currentQ ? (
-          <motion.div
-            key={currentQ.id}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="rounded-3xl bg-background border border-border p-8 shadow-elevated"
-          >
-            {currentQ.topic && (
-              <div className="text-xs font-medium text-primary mb-2">{currentQ.topic}</div>
-            )}
-            <h2 className="font-display text-2xl md:text-3xl font-semibold tracking-tight leading-snug">
-              {currentQ.prompt}
-            </h2>
-
-            {/* Transcript box */}
-            <div className="mt-8 rounded-2xl bg-surface border border-border p-5 min-h-[160px]">
-              <div className="flex items-center justify-between mb-3">
-                <div className="text-xs font-medium text-muted-foreground">
-                  Live transcript
-                </div>
-                {listening && <Waveform />}
-              </div>
-              <p className="text-sm leading-relaxed whitespace-pre-wrap min-h-[80px]">
-                {liveTranscript || (
-                  <span className="text-muted-foreground">
-                    {listening ? "Listening… speak your answer." : "Tap the mic to start speaking."}
+      {/* Two-panel layout */}
+      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-6 grid lg:grid-cols-[1fr_280px] gap-6">
+        {/* LEFT: question + answer */}
+        <div className="rounded-3xl bg-background border border-border p-6 sm:p-8 shadow-elevated min-w-0">
+          {currentQ ? (
+            <motion.div
+              key={currentQ.id}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+            >
+              <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="px-2.5 py-1 rounded-full bg-primary/10 text-primary font-semibold">
+                    Question {idx + 1}
                   </span>
+                  {currentQ.topic && (
+                    <span className="px-2.5 py-1 rounded-full bg-secondary text-foreground/80">
+                      {currentQ.topic}
+                    </span>
+                  )}
+                  {currentQ.difficulty && (
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-medium ${
+                        currentQ.difficulty === "hard"
+                          ? "bg-destructive/10 text-destructive"
+                          : currentQ.difficulty === "medium"
+                            ? "bg-warning/15 text-warning-foreground"
+                            : "bg-success/10 text-success"
+                      }`}
+                    >
+                      {currentQ.difficulty}
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {currentQ.max_marks} marks
+                </div>
+              </div>
+
+              <h2 className="font-display text-xl md:text-2xl font-semibold tracking-tight leading-snug">
+                {currentQ.prompt}
+              </h2>
+
+              {/* Answer textarea */}
+              <div className="mt-6">
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-medium text-muted-foreground">
+                    Your answer
+                  </label>
+                  <div className="text-xs text-muted-foreground">
+                    {currentQ.answer.trim().length} chars
+                  </div>
+                </div>
+                <textarea
+                  value={currentQ.answer}
+                  onChange={(e) => setCurrentAnswer(e.target.value)}
+                  placeholder="Type your answer here. You can also tap the microphone below to dictate."
+                  className="w-full min-h-[260px] rounded-2xl bg-surface border border-border p-4 text-sm leading-relaxed focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10 resize-y"
+                />
+                {listening && interim && (
+                  <div className="mt-2 text-xs text-muted-foreground italic">
+                    Listening… {interim}
+                  </div>
                 )}
-              </p>
+              </div>
+
+              {/* Action row */}
+              <div className="mt-6 flex flex-wrap items-center gap-2">
+                <button
+                  onClick={listening ? stopListening : startListening}
+                  className={`inline-flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-xl transition-colors ${
+                    listening
+                      ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
+                      : "bg-primary text-primary-foreground hover:opacity-90"
+                  }`}
+                >
+                  {listening ? "Stop mic" : "Start mic"}
+                </button>
+                <button
+                  onClick={toggleMark}
+                  className={`text-sm font-medium px-4 py-2 rounded-xl border transition-colors ${
+                    currentQ.marked
+                      ? "border-warning bg-warning/15 text-warning-foreground"
+                      : "border-border hover:border-foreground/30"
+                  }`}
+                >
+                  {currentQ.marked ? "Unmark review" : "Mark for review"}
+                </button>
+                <button
+                  onClick={clearCurrent}
+                  className="text-sm font-medium px-4 py-2 rounded-xl border border-border hover:border-foreground/30"
+                >
+                  Clear response
+                </button>
+                <div className="ml-auto flex items-center gap-2">
+                  <button
+                    onClick={() => goTo(idx - 1)}
+                    disabled={idx === 0}
+                    className="text-sm font-medium px-4 py-2 rounded-xl border border-border hover:border-foreground/30 disabled:opacity-40"
+                  >
+                    Previous
+                  </button>
+                  {isLast ? (
+                    <button
+                      onClick={() => void submitAttempt(false)}
+                      disabled={submitting}
+                      className="text-sm font-semibold px-5 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                    >
+                      {submitting ? "Submitting…" : "Submit test"}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => goTo(idx + 1)}
+                      className="text-sm font-semibold px-5 py-2 rounded-xl bg-foreground text-primary-foreground hover:opacity-90"
+                    >
+                      Save &amp; Next
+                    </button>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          ) : (
+            <div className="text-center text-sm text-muted-foreground py-12">
+              No question loaded.
             </div>
+          )}
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-              <button
-                onClick={listening ? stopListening : startListening}
-                className={`inline-flex items-center gap-2 text-sm font-medium px-5 py-3 rounded-xl transition-colors ${
-                  listening
-                    ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
-                    : "bg-foreground text-primary-foreground hover:opacity-90"
-                }`}
-              >
-                {listening ? <>■ Stop</> : <>🎤 Start speaking</>}
-              </button>
-              <button
-                onClick={submitAnswer}
-                disabled={evaluating || liveTranscript.trim().length === 0}
-                className="inline-flex items-center gap-2 text-sm font-medium px-5 py-3 rounded-xl bg-background border border-border hover:border-foreground/30 disabled:opacity-50"
-              >
-                {evaluating ? (
-                  <>
-                    <span className="inline-block h-4 w-4 rounded-full border-2 border-foreground/30 border-t-foreground animate-spin" />
-                    Evaluating…
-                  </>
-                ) : idx + 1 >= attempt.questions.length ? (
-                  <>Submit viva →</>
-                ) : (
-                  <>Submit & next →</>
-                )}
-              </button>
+          <p className="mt-6 text-center text-xs text-muted-foreground">
+            Stay in fullscreen. Switching tabs or windows pauses your viva.
+          </p>
+        </div>
+
+        {/* RIGHT: navigator */}
+        <aside className="lg:sticky lg:top-20 self-start space-y-4">
+          <div className="rounded-2xl bg-background border border-border p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-semibold text-sm">Question navigator</h3>
+              <span className="text-xs text-muted-foreground">
+                {answeredCount}/{attempt.questions.length}
+              </span>
             </div>
-          </motion.div>
-        ) : null}
-
-        <p className="mt-6 text-center text-xs text-muted-foreground">
-          Stay in fullscreen. Switching tabs or windows pauses your viva.
-        </p>
-      </div>
-
-      {/* Webcam corner */}
-      <div className="fixed bottom-6 right-6 z-20 rounded-2xl overflow-hidden border border-border shadow-elevated bg-background w-44">
-        <div className="relative">
-          <video
-            ref={videoRef}
-            muted
-            playsInline
-            className="w-44 h-32 object-cover bg-black"
-          />
-          <AnimatePresence>
-            {proctorAlert && (
-              <motion.div
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                className="absolute inset-x-0 top-0 px-2 py-1 text-[10px] font-medium text-center bg-destructive text-destructive-foreground"
-              >
-                {proctorAlert}
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-        <canvas ref={canvasRef} className="hidden" />
-        <div className="px-3 py-1.5 text-[10px] text-muted-foreground flex items-center justify-between gap-1.5">
-          <span className="flex items-center gap-1.5">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                connState === "online"
-                  ? "bg-destructive animate-pulse"
-                  : connState === "offline"
-                    ? "bg-muted-foreground"
-                    : "bg-warning animate-pulse"
-              }`}
-            />
-            {connState === "online" ? "AI proctor" : connState === "offline" ? "Offline" : "Reconnecting"}
-          </span>
-          <span className="tabular-nums">
-            <span className={phoneStrikes > 0 ? "text-destructive font-medium" : ""}>
-              📱{phoneStrikes}
-            </span>
-            <span className="mx-1">·</span>
-            <span className={multiStrikes > 0 ? "text-destructive font-medium" : ""}>
-              👥{multiStrikes}
-            </span>
-          </span>
-        </div>
-        {attempt?.proctorConfig && (
-          <div className="px-3 pb-1.5 text-[9px] text-muted-foreground/70 font-mono text-center">
-            {attempt.proctorConfig.fps} fps · {attempt.proctorConfig.resize}px · conf {attempt.proctorConfig.confidence.toFixed(2)}
+            <div className="grid grid-cols-5 gap-2">
+              {attempt.questions.map((q, i) => {
+                const answered = q.answer.trim().length > 0;
+                const isCurrent = i === idx;
+                const baseClass = isCurrent
+                  ? "ring-2 ring-primary ring-offset-2 ring-offset-background"
+                  : "";
+                const tone = q.marked
+                  ? "bg-warning/15 text-warning-foreground border-warning"
+                  : answered
+                    ? "bg-success/15 text-success border-success/40"
+                    : "bg-secondary text-muted-foreground border-border";
+                return (
+                  <button
+                    key={q.id}
+                    onClick={() => goTo(i)}
+                    className={`h-9 w-9 rounded-full text-xs font-semibold border transition-colors ${tone} ${baseClass}`}
+                    title={`Question ${i + 1}${q.marked ? " (marked)" : answered ? " (answered)" : ""}`}
+                  >
+                    {i + 1}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-2 text-[10px] text-muted-foreground">
+              <Legend tone="bg-success/15 border-success/40" label="Answered" />
+              <Legend tone="bg-warning/15 border-warning" label="Marked" />
+              <Legend tone="bg-secondary border-border" label="Unseen" />
+            </div>
           </div>
-        )}
+
+          <div className="rounded-2xl bg-background border border-border overflow-hidden">
+            <div className="px-4 py-2 text-xs font-medium border-b border-border">
+              You
+            </div>
+            <div className="relative aspect-video bg-black">
+              <video
+                ref={videoRef}
+                muted
+                playsInline
+                className="w-full h-full object-cover"
+              />
+              <AnimatePresence>
+                {proctorAlert && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    className="absolute inset-x-0 top-0 px-2 py-1 text-[10px] font-medium text-center bg-destructive text-destructive-foreground"
+                  >
+                    {proctorAlert}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+            <canvas ref={canvasRef} className="hidden" />
+            <div className="px-3 py-2 text-[10px] text-muted-foreground flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    connState === "online"
+                      ? "bg-destructive animate-pulse"
+                      : connState === "offline"
+                        ? "bg-muted-foreground"
+                        : "bg-warning animate-pulse"
+                  }`}
+                />
+                {connState === "online"
+                  ? "AI proctor"
+                  : connState === "offline"
+                    ? "Offline"
+                    : "Reconnecting"}
+              </span>
+              <span className="tabular-nums">
+                <span className={phoneStrikes > 0 ? "text-destructive font-medium" : ""}>
+                  Phone {phoneStrikes}
+                </span>
+                <span className="mx-1">·</span>
+                <span className={multiStrikes > 0 ? "text-destructive font-medium" : ""}>
+                  People {multiStrikes}
+                </span>
+              </span>
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
   );
 }
-
 
 // ---- helpers ----
 
@@ -1243,31 +1505,19 @@ function Empty({ text }: { text: string }) {
   );
 }
 
-function Tip({ icon, label }: { icon: string; label: string }) {
+function Tip({ label }: { label: string }) {
   return (
     <div className="rounded-xl bg-surface border border-border p-3">
-      <div className="text-lg">{icon}</div>
-      <div className="mt-1 text-xs">{label}</div>
+      <div className="text-xs font-medium">{label}</div>
     </div>
   );
 }
 
-function Waveform() {
+function Legend({ tone, label }: { tone: string; label: string }) {
   return (
-    <div className="flex items-end gap-0.5 h-4">
-      {[0, 1, 2, 3, 4].map((i) => (
-        <motion.span
-          key={i}
-          className="w-0.5 bg-destructive rounded-full"
-          animate={{ height: ["20%", "100%", "40%", "80%", "30%"] }}
-          transition={{
-            duration: 0.9,
-            repeat: Infinity,
-            delay: i * 0.08,
-            ease: "easeInOut",
-          }}
-        />
-      ))}
+    <div className="flex items-center gap-1.5">
+      <span className={`h-3 w-3 rounded-full border ${tone}`} />
+      <span>{label}</span>
     </div>
   );
 }
