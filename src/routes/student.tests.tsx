@@ -635,7 +635,56 @@ function TestPage() {
       return;
     }
     setQueueTest(test);
+    setApprovedAttemptId(null);
+    setCountdownActive(false);
+    setPermState("idle");
+    setPermError(null);
   };
+
+  // ----- Pre-test: probe permissions, then start 30s countdown -----
+  const requestPermissions = async (): Promise<boolean> => {
+    setPermState("checking");
+    setPermError(null);
+    try {
+      const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      probe.getTracks().forEach((t) => t.stop());
+      setPermState("granted");
+      return true;
+    } catch (err) {
+      const e = err as DOMException;
+      const msg =
+        e?.name === "NotAllowedError"
+          ? "Camera and microphone access is required to begin the test."
+          : "Could not access camera or microphone. Please check device permissions.";
+      setPermState("denied");
+      setPermError(msg);
+      return false;
+    }
+  };
+
+  const beginPreTest = async () => {
+    if (!queueTest || !approvedAttemptId) return;
+    const ok = await requestPermissions();
+    if (!ok) return;
+    setCountdownSec(30);
+    setCountdownActive(true);
+  };
+
+  // Countdown ticker — when reaches 0, fullscreen + start the attempt.
+  useEffect(() => {
+    if (!countdownActive) return;
+    if (countdownSec <= 0) {
+      setCountdownActive(false);
+      const test = queueTest;
+      const aid = approvedAttemptId;
+      if (test && aid) void beginAttempt(test, aid);
+      return;
+    }
+    const t = setTimeout(() => setCountdownSec((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [countdownActive, countdownSec]);
+
 
   // ----- Submit answer for current question -----
   const submitAnswer = async () => {
