@@ -10,8 +10,39 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName, type Profile } from "@/lib/auth";
+
+type QueueStatus = "waiting" | "approved" | "active" | "completed" | "rejected" | "expired" | "cancelled";
+
+interface QueueRow {
+  request_id: string;
+  test_id: string;
+  test_title: string;
+  student_id: string;
+  student_name: string;
+  student_email: string;
+  requested_at: string;
+  reviewed_at: string | null;
+  status: QueueStatus;
+  attempt_id: string | null;
+  attempt_status: string | null;
+}
+
+interface AuditRow {
+  id: string;
+  created_at: string;
+  test_id: string;
+  test_title: string;
+  student_id: string;
+  student_name: string;
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  from_status: string | null;
+  to_status: string | null;
+}
 
 export const Route = createFileRoute("/faculty/live")({
   head: () => ({ meta: [{ title: "Live View — VivaAI" }] }),
