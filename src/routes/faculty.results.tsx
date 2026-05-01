@@ -41,6 +41,8 @@ interface AnswerRow {
   ai_feedback: string | null;
   faculty_score: number | null;
   faculty_remark: string | null;
+  marks_awarded: number | null;
+  max_marks: number;
 }
 
 function ResultsPage() {
@@ -135,37 +137,27 @@ function ResultsPage() {
     const { data: aqs } = await supabase
       .from("attempt_questions")
       .select(
-        "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark"
+        "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark,marks_awarded,max_marks_snapshot,prompt_snapshot,topic_snapshot,model_answer_snapshot"
       )
       .eq("attempt_id", attemptId)
       .order("order_index", { ascending: true });
-    const qIds = Array.from(new Set((aqs ?? []).map((a) => a.question_id)));
-    const { data: qs } = await supabase
-      .from("questions")
-      .select("id,prompt,topic,model_answer")
-      .in("id", qIds);
-    const qMap = new Map<string, { prompt: string; topic: string | null; model_answer: string | null }>();
-    (qs ?? []).forEach((q) =>
-      qMap.set(q.id, { prompt: q.prompt, topic: q.topic, model_answer: q.model_answer })
-    );
     setAnswers(
-      (aqs ?? []).map((a) => {
-        const meta = qMap.get(a.question_id);
-        return {
-          id: a.id,
-          attempt_id: a.attempt_id,
-          order_index: a.order_index,
-          question_id: a.question_id,
-          prompt: meta?.prompt ?? "(missing)",
-          topic: meta?.topic ?? null,
-          model_answer: meta?.model_answer ?? null,
-          transcript: a.transcript,
-          ai_score: a.ai_score === null ? null : Number(a.ai_score),
-          ai_feedback: a.ai_feedback,
-          faculty_score: a.faculty_score === null ? null : Number(a.faculty_score),
-          faculty_remark: a.faculty_remark,
-        };
-      })
+      (aqs ?? []).map((a) => ({
+        id: a.id,
+        attempt_id: a.attempt_id,
+        order_index: a.order_index,
+        question_id: a.question_id,
+        prompt: a.prompt_snapshot ?? "(missing)",
+        topic: a.topic_snapshot ?? null,
+        model_answer: a.model_answer_snapshot ?? null,
+        transcript: a.transcript,
+        ai_score: a.ai_score === null ? null : Number(a.ai_score),
+        ai_feedback: a.ai_feedback,
+        faculty_score: a.faculty_score === null ? null : Number(a.faculty_score),
+        faculty_remark: a.faculty_remark,
+        marks_awarded: a.marks_awarded === null ? null : Number(a.marks_awarded),
+        max_marks: Number(a.max_marks_snapshot ?? 10),
+      }))
     );
     setLoadingAnswers(false);
   };
