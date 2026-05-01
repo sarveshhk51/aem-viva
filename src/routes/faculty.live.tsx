@@ -396,6 +396,16 @@ function LivePage() {
         </div>
       )}
 
+      {/* Approval queue: every student per test with status + actions */}
+      <ApprovalQueue
+        rows={queue}
+        reviewing={reviewing}
+        onReview={(id, approve) => void handleReview(id, approve)}
+      />
+
+      {/* Audit log */}
+      <AuditLog rows={audit} />
+
       {/* Live grid */}
       {loading ? (
         <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">Loading…</div>
