@@ -88,6 +88,8 @@ function LivePage() {
   const [cards, setCards] = useState<ActiveCard[]>([]);
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
+  const [queue, setQueue] = useState<QueueRow[]>([]);
+  const [audit, setAudit] = useState<AuditRow[]>([]);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterKind>("all");
   const [selectedAttempt, setSelectedAttempt] = useState<string | null>(null);
