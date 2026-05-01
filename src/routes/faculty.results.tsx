@@ -454,6 +454,11 @@ function AnswerCard({
               Final {Math.round(answer.faculty_score)}%
             </span>
           )}
+          {answer.marks_awarded !== null && (
+            <span className="px-2 py-0.5 rounded-full bg-success/15 text-success font-medium">
+              {answer.marks_awarded} / {answer.max_marks} marks
+            </span>
+          )}
         </div>
       </div>
       <p className="text-sm font-medium">{answer.prompt}</p>
