@@ -526,3 +526,149 @@ function timeAgo(iso: string) {
   if (h < 24) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
 }
+
+function statusBadge(s: QueueStatus) {
+  const map: Record<QueueStatus, { label: string; cls: string }> = {
+    waiting:   { label: "Waiting",   cls: "bg-warning/15 text-warning-foreground border-warning/30" },
+    approved:  { label: "Approved",  cls: "bg-primary/15 text-primary border-primary/30" },
+    active:    { label: "Active",    cls: "bg-success/15 text-success-foreground border-success/30" },
+    completed: { label: "Completed", cls: "bg-secondary text-muted-foreground border-border" },
+    rejected:  { label: "Rejected",  cls: "bg-destructive/15 text-destructive border-destructive/30" },
+    expired:   { label: "Expired",   cls: "bg-secondary text-muted-foreground border-border" },
+    cancelled: { label: "Cancelled", cls: "bg-secondary text-muted-foreground border-border" },
+  };
+  const v = map[s] ?? map.waiting;
+  return (
+    <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono uppercase border ${v.cls}`}>
+      {v.label}
+    </span>
+  );
+}
+
+interface ApprovalQueueProps {
+  rows: QueueRow[];
+  reviewing: string | null;
+  onReview: (requestId: string, approve: boolean) => void;
+}
+
+function ApprovalQueue({ rows, reviewing, onReview }: ApprovalQueueProps) {
+  const grouped = useMemo(() => {
+    const m = new Map<string, { test_title: string; rows: QueueRow[] }>();
+    rows.forEach((r) => {
+      const g = m.get(r.test_id);
+      if (g) g.rows.push(r);
+      else m.set(r.test_id, { test_title: r.test_title, rows: [r] });
+    });
+    return Array.from(m.entries());
+  }, [rows]);
+
+  if (rows.length === 0) return null;
+
+  return (
+    <div className="rounded-3xl bg-background border border-border overflow-hidden">
+      <div className="px-6 py-4 border-b border-border">
+        <h2 className="font-display font-semibold">Approval queue</h2>
+        <div className="text-xs text-muted-foreground mt-0.5">
+          Every student grouped by test · only one student can be active per test at any time
+        </div>
+      </div>
+      <div className="divide-y divide-border">
+        {grouped.map(([testId, g]) => {
+          const hasActive = g.rows.some((r) => r.status === "active" || r.status === "approved");
+          return (
+            <div key={testId} className="px-6 py-4">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-semibold">{g.test_title}</h3>
+                {hasActive && (
+                  <span className="text-[10px] font-mono text-warning-foreground bg-warning/15 border border-warning/30 px-2 py-0.5 rounded-md">
+                    SLOT BUSY
+                  </span>
+                )}
+              </div>
+              <ul className="space-y-1.5">
+                {g.rows.map((r) => {
+                  const canAct = r.status === "waiting";
+                  const blockedApprove = canAct && hasActive;
+                  return (
+                    <li
+                      key={r.request_id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2"
+                    >
+                      <div className="min-w-0 flex items-center gap-3">
+                        {statusBadge(r.status)}
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium truncate">{r.student_name}</div>
+                          <div className="text-[11px] text-muted-foreground truncate">
+                            {r.student_email && <span className="font-mono">{r.student_email}</span>}
+                            {r.student_email && " · "}
+                            req {timeAgo(r.requested_at)}
+                            {r.reviewed_at && ` · reviewed ${timeAgo(r.reviewed_at)}`}
+                          </div>
+                        </div>
+                      </div>
+                      {canAct ? (
+                        <div className="flex gap-2 shrink-0">
+                          <button
+                            disabled={reviewing === r.request_id}
+                            onClick={() => onReview(r.request_id, false)}
+                            className="px-3 py-1 text-xs rounded-lg border border-border hover:bg-secondary disabled:opacity-50"
+                          >
+                            Reject
+                          </button>
+                          <button
+                            disabled={reviewing === r.request_id || blockedApprove}
+                            onClick={() => onReview(r.request_id, true)}
+                            title={blockedApprove ? "Another student is currently active" : ""}
+                            className="px-3 py-1 text-xs rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {reviewing === r.request_id ? "…" : "Approve"}
+                          </button>
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function AuditLog({ rows }: { rows: AuditRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="rounded-3xl bg-background border border-border overflow-hidden">
+      <div className="px-6 py-4 border-b border-border">
+        <h2 className="font-display font-semibold">Approval audit log</h2>
+        <div className="text-xs text-muted-foreground mt-0.5">
+          Most recent 50 status transitions
+        </div>
+      </div>
+      <div className="divide-y divide-border max-h-80 overflow-y-auto">
+        {rows.map((a) => (
+          <div key={a.id} className="px-6 py-2.5 flex items-center justify-between gap-3 text-sm">
+            <div className="min-w-0 flex items-center gap-3">
+              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded uppercase ${
+                a.action === "approved" ? "bg-primary/15 text-primary"
+                : a.action === "rejected" ? "bg-destructive/15 text-destructive"
+                : a.action === "completed" ? "bg-success/15 text-success-foreground"
+                : "bg-secondary text-muted-foreground"
+              }`}>
+                {a.action}
+              </span>
+              <span className="font-medium truncate">{a.student_name}</span>
+              <span className="text-xs text-muted-foreground truncate">
+                {a.test_title} · by {a.actor_name}
+                {a.from_status && a.to_status && ` · ${a.from_status} → ${a.to_status}`}
+              </span>
+            </div>
+            <span className="text-xs text-muted-foreground shrink-0">{timeAgo(a.created_at)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
