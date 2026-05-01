@@ -41,6 +41,8 @@ interface AnswerRow {
   ai_feedback: string | null;
   faculty_score: number | null;
   faculty_remark: string | null;
+  marks_awarded: number | null;
+  max_marks: number;
 }
 
 function ResultsPage() {
@@ -135,37 +137,27 @@ function ResultsPage() {
     const { data: aqs } = await supabase
       .from("attempt_questions")
       .select(
-        "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark"
+        "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark,marks_awarded,max_marks_snapshot,prompt_snapshot,topic_snapshot,model_answer_snapshot"
       )
       .eq("attempt_id", attemptId)
       .order("order_index", { ascending: true });
-    const qIds = Array.from(new Set((aqs ?? []).map((a) => a.question_id)));
-    const { data: qs } = await supabase
-      .from("questions")
-      .select("id,prompt,topic,model_answer")
-      .in("id", qIds);
-    const qMap = new Map<string, { prompt: string; topic: string | null; model_answer: string | null }>();
-    (qs ?? []).forEach((q) =>
-      qMap.set(q.id, { prompt: q.prompt, topic: q.topic, model_answer: q.model_answer })
-    );
     setAnswers(
-      (aqs ?? []).map((a) => {
-        const meta = qMap.get(a.question_id);
-        return {
-          id: a.id,
-          attempt_id: a.attempt_id,
-          order_index: a.order_index,
-          question_id: a.question_id,
-          prompt: meta?.prompt ?? "(missing)",
-          topic: meta?.topic ?? null,
-          model_answer: meta?.model_answer ?? null,
-          transcript: a.transcript,
-          ai_score: a.ai_score === null ? null : Number(a.ai_score),
-          ai_feedback: a.ai_feedback,
-          faculty_score: a.faculty_score === null ? null : Number(a.faculty_score),
-          faculty_remark: a.faculty_remark,
-        };
-      })
+      (aqs ?? []).map((a) => ({
+        id: a.id,
+        attempt_id: a.attempt_id,
+        order_index: a.order_index,
+        question_id: a.question_id,
+        prompt: a.prompt_snapshot ?? "(missing)",
+        topic: a.topic_snapshot ?? null,
+        model_answer: a.model_answer_snapshot ?? null,
+        transcript: a.transcript,
+        ai_score: a.ai_score === null ? null : Number(a.ai_score),
+        ai_feedback: a.ai_feedback,
+        faculty_score: a.faculty_score === null ? null : Number(a.faculty_score),
+        faculty_remark: a.faculty_remark,
+        marks_awarded: a.marks_awarded === null ? null : Number(a.marks_awarded),
+        max_marks: Number(a.max_marks_snapshot ?? 10),
+      }))
     );
     setLoadingAnswers(false);
   };
@@ -179,15 +171,23 @@ function ResultsPage() {
     setAnswers((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
 
   const saveOverride = async (a: AnswerRow) => {
+    // Re-apply tiered marking rule on save so marks_awarded matches the override.
+    const effective = a.faculty_score ?? a.ai_score ?? 0;
+    const marks =
+      effective >= 75 ? a.max_marks : effective >= 60 ? a.max_marks / 2 : 0;
     const { error } = await supabase
       .from("attempt_questions")
       .update({
         faculty_score: a.faculty_score,
         faculty_remark: a.faculty_remark,
+        marks_awarded: marks,
       })
       .eq("id", a.id);
     if (error) toast.error(error.message);
-    else toast.success("Saved.");
+    else {
+      updateAnswer(a.id, { marks_awarded: marks });
+      toast.success("Saved.");
+    }
   };
 
   const exportToExcel = async () => {
@@ -202,18 +202,10 @@ function ResultsPage() {
       const { data: aqs } = await supabase
         .from("attempt_questions")
         .select(
-          "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark",
+          "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark,marks_awarded,max_marks_snapshot,prompt_snapshot,topic_snapshot,model_answer_snapshot",
         )
         .in("attempt_id", attemptIds)
         .order("order_index", { ascending: true });
-      const qIds = Array.from(new Set((aqs ?? []).map((a) => a.question_id)));
-      const { data: qs } = qIds.length
-        ? await supabase
-            .from("questions")
-            .select("id,prompt,topic,model_answer,max_marks")
-            .in("id", qIds)
-        : { data: [] as Array<{ id: string; prompt: string; topic: string | null; model_answer: string | null; max_marks: number }> };
-      const qMap = new Map(qs?.map((q) => [q.id, q]) ?? []);
       const attMap = new Map(attempts.map((a) => [a.id, a]));
 
       // Sheet 1: summary
@@ -228,22 +220,29 @@ function ResultsPage() {
 
       // Sheet 2: per-answer detail
       const detail = (aqs ?? []).map((a) => {
-        const q = qMap.get(a.question_id);
         const att = attMap.get(a.attempt_id);
         const finalScore =
           a.faculty_score !== null ? Number(a.faculty_score) : a.ai_score !== null ? Number(a.ai_score) : null;
-        const maxMarks = q?.max_marks ?? 10;
+        const maxMarks = Number(a.max_marks_snapshot ?? 10);
         return {
           Student: att?.student_name ?? "",
           "Q#": a.order_index + 1,
-          Topic: q?.topic ?? "",
-          Question: q?.prompt ?? "",
+          Topic: a.topic_snapshot ?? "",
+          Question: a.prompt_snapshot ?? "",
           "Student Answer": a.transcript ?? "",
-          "Model Answer": q?.model_answer ?? "",
+          "Model Answer": a.model_answer_snapshot ?? "",
           "AI Score %": a.ai_score === null ? "" : Math.round(Number(a.ai_score)),
           "Final Score %": finalScore === null ? "" : Math.round(finalScore),
           "Marks Awarded":
-            finalScore === null ? "" : Math.round((finalScore / 100) * maxMarks * 10) / 10,
+            a.marks_awarded !== null
+              ? Number(a.marks_awarded)
+              : finalScore === null
+              ? ""
+              : finalScore >= 75
+              ? maxMarks
+              : finalScore >= 60
+              ? maxMarks / 2
+              : 0,
           "Max Marks": maxMarks,
           "AI Feedback": a.ai_feedback ?? "",
           "Faculty Remark": a.faculty_remark ?? "",
@@ -453,6 +452,11 @@ function AnswerCard({
           {answer.faculty_score !== null && (
             <span className="px-2 py-0.5 rounded-full bg-foreground text-primary-foreground font-medium">
               Final {Math.round(answer.faculty_score)}%
+            </span>
+          )}
+          {answer.marks_awarded !== null && (
+            <span className="px-2 py-0.5 rounded-full bg-success/15 text-success font-medium">
+              {answer.marks_awarded} / {answer.max_marks} marks
             </span>
           )}
         </div>
