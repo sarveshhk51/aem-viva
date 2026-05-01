@@ -38,6 +38,48 @@ export type Database = {
         }
         Relationships: []
       }
+      approval_audit: {
+        Row: {
+          action: string
+          actor_id: string | null
+          attempt_id: string | null
+          created_at: string
+          from_status: string | null
+          id: string
+          reason: string | null
+          request_id: string | null
+          student_id: string
+          test_id: string
+          to_status: string | null
+        }
+        Insert: {
+          action: string
+          actor_id?: string | null
+          attempt_id?: string | null
+          created_at?: string
+          from_status?: string | null
+          id?: string
+          reason?: string | null
+          request_id?: string | null
+          student_id: string
+          test_id: string
+          to_status?: string | null
+        }
+        Update: {
+          action?: string
+          actor_id?: string | null
+          attempt_id?: string | null
+          created_at?: string
+          from_status?: string | null
+          id?: string
+          reason?: string | null
+          request_id?: string | null
+          student_id?: string
+          test_id?: string
+          to_status?: string | null
+        }
+        Relationships: []
+      }
       attempt_questions: {
         Row: {
           ai_feedback: string | null

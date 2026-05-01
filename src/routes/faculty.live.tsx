@@ -10,8 +10,39 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName, type Profile } from "@/lib/auth";
+
+type QueueStatus = "waiting" | "approved" | "active" | "completed" | "rejected" | "expired" | "cancelled";
+
+interface QueueRow {
+  request_id: string;
+  test_id: string;
+  test_title: string;
+  student_id: string;
+  student_name: string;
+  student_email: string;
+  requested_at: string;
+  reviewed_at: string | null;
+  status: QueueStatus;
+  attempt_id: string | null;
+  attempt_status: string | null;
+}
+
+interface AuditRow {
+  id: string;
+  created_at: string;
+  test_id: string;
+  test_title: string;
+  student_id: string;
+  student_name: string;
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  from_status: string | null;
+  to_status: string | null;
+}
 
 export const Route = createFileRoute("/faculty/live")({
   head: () => ({ meta: [{ title: "Live View — VivaAI" }] }),
@@ -57,6 +88,8 @@ function LivePage() {
   const [cards, setCards] = useState<ActiveCard[]>([]);
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
+  const [queue, setQueue] = useState<QueueRow[]>([]);
+  const [audit, setAudit] = useState<AuditRow[]>([]);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterKind>("all");
   const [selectedAttempt, setSelectedAttempt] = useState<string | null>(null);
@@ -174,6 +207,91 @@ function LivePage() {
       requested_at: r.requested_at,
     })));
 
+    // ---- Full approval queue across recent statuses ----
+    const { data: allReqs } = await supabase
+      .from("start_requests")
+      .select("id,test_id,student_id,requested_at,reviewed_at,status,attempt_id")
+      .in("test_id", testIds)
+      .order("requested_at", { ascending: false })
+      .limit(200);
+
+    const allStudentIds = Array.from(new Set((allReqs ?? []).map((r) => r.student_id)));
+    const allProfMap = new Map<string, Profile>();
+    if (allStudentIds.length > 0) {
+      const { data: ap } = await supabase
+        .from("profiles").select("id,email,full_name,avatar_url").in("id", allStudentIds);
+      (ap ?? []).forEach((p) => allProfMap.set(p.id, p as Profile));
+    }
+    // Map attempt_id -> attempt status (we already have active ones; also pull submitted/locked for linked attempts)
+    const linkedAttemptIds = (allReqs ?? []).map((r) => r.attempt_id).filter((x): x is string => !!x);
+    const attemptStatusMap = new Map<string, string>();
+    (atts ?? []).forEach((a) => attemptStatusMap.set(a.id, a.status));
+    if (linkedAttemptIds.length > 0) {
+      const missing = linkedAttemptIds.filter((id) => !attemptStatusMap.has(id));
+      if (missing.length > 0) {
+        const { data: extraAtts } = await supabase
+          .from("attempts").select("id,status").in("id", missing);
+        (extraAtts ?? []).forEach((a) => attemptStatusMap.set(a.id, a.status));
+      }
+    }
+
+    const queueRows: QueueRow[] = (allReqs ?? []).map((r) => {
+      const attemptStatus = r.attempt_id ? attemptStatusMap.get(r.attempt_id) ?? null : null;
+      let derived: QueueStatus = r.status as QueueStatus;
+      if (r.status === "approved") {
+        if (attemptStatus === "submitted") derived = "completed";
+        else if (attemptStatus === "in_progress" || attemptStatus === "paused") derived = "active";
+        else derived = "approved";
+      } else if (r.status === "pending") {
+        derived = "waiting";
+      }
+      return {
+        request_id: r.id,
+        test_id: r.test_id,
+        test_title: titleMap.get(r.test_id) ?? "Test",
+        student_id: r.student_id,
+        student_name: displayName(allProfMap.get(r.student_id) ?? null),
+        student_email: allProfMap.get(r.student_id)?.email ?? "",
+        requested_at: r.requested_at,
+        reviewed_at: r.reviewed_at,
+        status: derived,
+        attempt_id: r.attempt_id,
+        attempt_status: attemptStatus,
+      };
+    });
+    setQueue(queueRows);
+
+    // ---- Audit log ----
+    const { data: auditRows } = await supabase
+      .from("approval_audit")
+      .select("id,created_at,test_id,student_id,actor_id,action,from_status,to_status")
+      .in("test_id", testIds)
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+    const actorIds = Array.from(
+      new Set((auditRows ?? []).map((a) => a.actor_id).filter((x): x is string => !!x)),
+    );
+    const actorProfMap = new Map<string, Profile>();
+    if (actorIds.length > 0) {
+      const { data: ap } = await supabase
+        .from("profiles").select("id,email,full_name,avatar_url").in("id", actorIds);
+      (ap ?? []).forEach((p) => actorProfMap.set(p.id, p as Profile));
+    }
+    setAudit((auditRows ?? []).map((a) => ({
+      id: a.id,
+      created_at: a.created_at,
+      test_id: a.test_id,
+      test_title: titleMap.get(a.test_id) ?? "Test",
+      student_id: a.student_id,
+      student_name: displayName(allProfMap.get(a.student_id) ?? null),
+      actor_id: a.actor_id,
+      actor_name: a.actor_id ? displayName(actorProfMap.get(a.actor_id) ?? null) : "System",
+      action: a.action,
+      from_status: a.from_status,
+      to_status: a.to_status,
+    })));
+
     setLoading(false);
   }, [user]);
 
@@ -186,15 +304,18 @@ function LivePage() {
         _request_id: requestId, _approve: approve,
       });
       if (error) throw error;
+      toast.success(approve ? "Student approved." : "Request rejected.");
       await reload();
     } catch (e) {
+      const msg = e instanceof Error ? e.message : "Action failed";
       console.error("review_start_request failed", e);
+      toast.error(msg);
     } finally {
       setReviewing(null);
     }
   }, [reload]);
 
-  // Realtime: refresh on snapshot/event/attempt/request changes
+  // Realtime: refresh on snapshot/event/attempt/request/audit changes
   useEffect(() => {
     const ch = supabase
       .channel("faculty-live")
@@ -202,6 +323,7 @@ function LivePage() {
       .on("postgres_changes", { event: "*", schema: "public", table: "attempt_snapshots" }, () => void reload())
       .on("postgres_changes", { event: "*", schema: "public", table: "attempts" }, () => void reload())
       .on("postgres_changes", { event: "*", schema: "public", table: "start_requests" }, () => void reload())
+      .on("postgres_changes", { event: "*", schema: "public", table: "approval_audit" }, () => void reload())
       .subscribe();
     return () => { void supabase.removeChannel(ch); };
   }, [reload]);
@@ -273,6 +395,16 @@ function LivePage() {
           </div>
         </div>
       )}
+
+      {/* Approval queue: every student per test with status + actions */}
+      <ApprovalQueue
+        rows={queue}
+        reviewing={reviewing}
+        onReview={(id, approve) => void handleReview(id, approve)}
+      />
+
+      {/* Audit log */}
+      <AuditLog rows={audit} />
 
       {/* Live grid */}
       {loading ? (
@@ -393,4 +525,150 @@ function timeAgo(iso: string) {
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
+}
+
+function statusBadge(s: QueueStatus) {
+  const map: Record<QueueStatus, { label: string; cls: string }> = {
+    waiting:   { label: "Waiting",   cls: "bg-warning/15 text-warning-foreground border-warning/30" },
+    approved:  { label: "Approved",  cls: "bg-primary/15 text-primary border-primary/30" },
+    active:    { label: "Active",    cls: "bg-success/15 text-success-foreground border-success/30" },
+    completed: { label: "Completed", cls: "bg-secondary text-muted-foreground border-border" },
+    rejected:  { label: "Rejected",  cls: "bg-destructive/15 text-destructive border-destructive/30" },
+    expired:   { label: "Expired",   cls: "bg-secondary text-muted-foreground border-border" },
+    cancelled: { label: "Cancelled", cls: "bg-secondary text-muted-foreground border-border" },
+  };
+  const v = map[s] ?? map.waiting;
+  return (
+    <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono uppercase border ${v.cls}`}>
+      {v.label}
+    </span>
+  );
+}
+
+interface ApprovalQueueProps {
+  rows: QueueRow[];
+  reviewing: string | null;
+  onReview: (requestId: string, approve: boolean) => void;
+}
+
+function ApprovalQueue({ rows, reviewing, onReview }: ApprovalQueueProps) {
+  const grouped = useMemo(() => {
+    const m = new Map<string, { test_title: string; rows: QueueRow[] }>();
+    rows.forEach((r) => {
+      const g = m.get(r.test_id);
+      if (g) g.rows.push(r);
+      else m.set(r.test_id, { test_title: r.test_title, rows: [r] });
+    });
+    return Array.from(m.entries());
+  }, [rows]);
+
+  if (rows.length === 0) return null;
+
+  return (
+    <div className="rounded-3xl bg-background border border-border overflow-hidden">
+      <div className="px-6 py-4 border-b border-border">
+        <h2 className="font-display font-semibold">Approval queue</h2>
+        <div className="text-xs text-muted-foreground mt-0.5">
+          Every student grouped by test · only one student can be active per test at any time
+        </div>
+      </div>
+      <div className="divide-y divide-border">
+        {grouped.map(([testId, g]) => {
+          const hasActive = g.rows.some((r) => r.status === "active" || r.status === "approved");
+          return (
+            <div key={testId} className="px-6 py-4">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-semibold">{g.test_title}</h3>
+                {hasActive && (
+                  <span className="text-[10px] font-mono text-warning-foreground bg-warning/15 border border-warning/30 px-2 py-0.5 rounded-md">
+                    SLOT BUSY
+                  </span>
+                )}
+              </div>
+              <ul className="space-y-1.5">
+                {g.rows.map((r) => {
+                  const canAct = r.status === "waiting";
+                  const blockedApprove = canAct && hasActive;
+                  return (
+                    <li
+                      key={r.request_id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2"
+                    >
+                      <div className="min-w-0 flex items-center gap-3">
+                        {statusBadge(r.status)}
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium truncate">{r.student_name}</div>
+                          <div className="text-[11px] text-muted-foreground truncate">
+                            {r.student_email && <span className="font-mono">{r.student_email}</span>}
+                            {r.student_email && " · "}
+                            req {timeAgo(r.requested_at)}
+                            {r.reviewed_at && ` · reviewed ${timeAgo(r.reviewed_at)}`}
+                          </div>
+                        </div>
+                      </div>
+                      {canAct ? (
+                        <div className="flex gap-2 shrink-0">
+                          <button
+                            disabled={reviewing === r.request_id}
+                            onClick={() => onReview(r.request_id, false)}
+                            className="px-3 py-1 text-xs rounded-lg border border-border hover:bg-secondary disabled:opacity-50"
+                          >
+                            Reject
+                          </button>
+                          <button
+                            disabled={reviewing === r.request_id || blockedApprove}
+                            onClick={() => onReview(r.request_id, true)}
+                            title={blockedApprove ? "Another student is currently active" : ""}
+                            className="px-3 py-1 text-xs rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {reviewing === r.request_id ? "…" : "Approve"}
+                          </button>
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function AuditLog({ rows }: { rows: AuditRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="rounded-3xl bg-background border border-border overflow-hidden">
+      <div className="px-6 py-4 border-b border-border">
+        <h2 className="font-display font-semibold">Approval audit log</h2>
+        <div className="text-xs text-muted-foreground mt-0.5">
+          Most recent 50 status transitions
+        </div>
+      </div>
+      <div className="divide-y divide-border max-h-80 overflow-y-auto">
+        {rows.map((a) => (
+          <div key={a.id} className="px-6 py-2.5 flex items-center justify-between gap-3 text-sm">
+            <div className="min-w-0 flex items-center gap-3">
+              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded uppercase ${
+                a.action === "approved" ? "bg-primary/15 text-primary"
+                : a.action === "rejected" ? "bg-destructive/15 text-destructive"
+                : a.action === "completed" ? "bg-success/15 text-success-foreground"
+                : "bg-secondary text-muted-foreground"
+              }`}>
+                {a.action}
+              </span>
+              <span className="font-medium truncate">{a.student_name}</span>
+              <span className="text-xs text-muted-foreground truncate">
+                {a.test_title} · by {a.actor_name}
+                {a.from_status && a.to_status && ` · ${a.from_status} → ${a.to_status}`}
+              </span>
+            </div>
+            <span className="text-xs text-muted-foreground shrink-0">{timeAgo(a.created_at)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
