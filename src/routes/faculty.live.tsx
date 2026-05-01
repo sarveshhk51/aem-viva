@@ -303,7 +303,7 @@ function LivePage() {
                   </div>
                   {(c.phone_strikes > 0 || c.multi_strikes > 0) && (
                     <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-destructive text-destructive-foreground text-[10px] font-mono">
-                      📱{c.phone_strikes} 👥{c.multi_strikes}
+                      Phone {c.phone_strikes} · Multi {c.multi_strikes}
                     </div>
                   )}
                 </div>
@@ -323,7 +323,7 @@ function LivePage() {
           <div>
             <h2 className="font-display font-semibold">Violation timeline</h2>
             <div className="text-xs text-muted-foreground mt-0.5">
-              {counts.total} events · 📱 {counts.phone} · 👥 {counts.multi}
+              {counts.total} events · Phone {counts.phone} · Multi {counts.multi}
               {selectedAttempt && " · filtered to selected student"}
             </div>
           </div>
@@ -336,7 +336,7 @@ function LivePage() {
                   filter === k ? "bg-foreground text-primary-foreground" : "text-muted-foreground hover:bg-secondary"
                 }`}
               >
-                {k === "all" ? "All" : k === "phone" ? "📱 Phone" : "👥 Multi-person"}
+                {k === "all" ? "All" : k === "phone" ? "Phone" : "Multi-person"}
               </button>
             ))}
             {selectedAttempt && (
@@ -360,8 +360,8 @@ function LivePage() {
                   className="px-6 py-3 flex items-center justify-between text-sm"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className={`text-base ${e.kind === "phone" ? "" : e.kind === "multi_person" ? "" : "opacity-50"}`}>
-                      {e.kind === "phone" ? "📱" : e.kind === "multi_person" ? "👥" : e.kind === "no_person" ? "👤" : "🔄"}
+                    <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${e.kind === "phone" ? "bg-destructive/15 text-destructive" : e.kind === "multi_person" ? "bg-warning/20 text-warning-foreground" : "bg-secondary text-muted-foreground"}`}>
+                      {e.kind === "phone" ? "PHONE" : e.kind === "multi_person" ? "MULTI" : e.kind === "no_person" ? "ABSENT" : "RECON"}
                     </span>
                     <button
                       onClick={() => setSelectedAttempt(e.attempt_id)}
