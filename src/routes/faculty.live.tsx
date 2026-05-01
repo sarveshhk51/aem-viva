@@ -207,6 +207,91 @@ function LivePage() {
       requested_at: r.requested_at,
     })));
 
+    // ---- Full approval queue across recent statuses ----
+    const { data: allReqs } = await supabase
+      .from("start_requests")
+      .select("id,test_id,student_id,requested_at,reviewed_at,status,attempt_id")
+      .in("test_id", testIds)
+      .order("requested_at", { ascending: false })
+      .limit(200);
+
+    const allStudentIds = Array.from(new Set((allReqs ?? []).map((r) => r.student_id)));
+    const allProfMap = new Map<string, Profile>();
+    if (allStudentIds.length > 0) {
+      const { data: ap } = await supabase
+        .from("profiles").select("id,email,full_name,avatar_url").in("id", allStudentIds);
+      (ap ?? []).forEach((p) => allProfMap.set(p.id, p as Profile));
+    }
+    // Map attempt_id -> attempt status (we already have active ones; also pull submitted/locked for linked attempts)
+    const linkedAttemptIds = (allReqs ?? []).map((r) => r.attempt_id).filter((x): x is string => !!x);
+    const attemptStatusMap = new Map<string, string>();
+    (atts ?? []).forEach((a) => attemptStatusMap.set(a.id, a.status));
+    if (linkedAttemptIds.length > 0) {
+      const missing = linkedAttemptIds.filter((id) => !attemptStatusMap.has(id));
+      if (missing.length > 0) {
+        const { data: extraAtts } = await supabase
+          .from("attempts").select("id,status").in("id", missing);
+        (extraAtts ?? []).forEach((a) => attemptStatusMap.set(a.id, a.status));
+      }
+    }
+
+    const queueRows: QueueRow[] = (allReqs ?? []).map((r) => {
+      const attemptStatus = r.attempt_id ? attemptStatusMap.get(r.attempt_id) ?? null : null;
+      let derived: QueueStatus = r.status as QueueStatus;
+      if (r.status === "approved") {
+        if (attemptStatus === "submitted") derived = "completed";
+        else if (attemptStatus === "in_progress" || attemptStatus === "paused") derived = "active";
+        else derived = "approved";
+      } else if (r.status === "pending") {
+        derived = "waiting";
+      }
+      return {
+        request_id: r.id,
+        test_id: r.test_id,
+        test_title: titleMap.get(r.test_id) ?? "Test",
+        student_id: r.student_id,
+        student_name: displayName(allProfMap.get(r.student_id) ?? null),
+        student_email: allProfMap.get(r.student_id)?.email ?? "",
+        requested_at: r.requested_at,
+        reviewed_at: r.reviewed_at,
+        status: derived,
+        attempt_id: r.attempt_id,
+        attempt_status: attemptStatus,
+      };
+    });
+    setQueue(queueRows);
+
+    // ---- Audit log ----
+    const { data: auditRows } = await supabase
+      .from("approval_audit")
+      .select("id,created_at,test_id,student_id,actor_id,action,from_status,to_status")
+      .in("test_id", testIds)
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+    const actorIds = Array.from(
+      new Set((auditRows ?? []).map((a) => a.actor_id).filter((x): x is string => !!x)),
+    );
+    const actorProfMap = new Map<string, Profile>();
+    if (actorIds.length > 0) {
+      const { data: ap } = await supabase
+        .from("profiles").select("id,email,full_name,avatar_url").in("id", actorIds);
+      (ap ?? []).forEach((p) => actorProfMap.set(p.id, p as Profile));
+    }
+    setAudit((auditRows ?? []).map((a) => ({
+      id: a.id,
+      created_at: a.created_at,
+      test_id: a.test_id,
+      test_title: titleMap.get(a.test_id) ?? "Test",
+      student_id: a.student_id,
+      student_name: displayName(allProfMap.get(a.student_id) ?? null),
+      actor_id: a.actor_id,
+      actor_name: a.actor_id ? displayName(actorProfMap.get(a.actor_id) ?? null) : "System",
+      action: a.action,
+      from_status: a.from_status,
+      to_status: a.to_status,
+    })));
+
     setLoading(false);
   }, [user]);
 
