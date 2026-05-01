@@ -304,15 +304,18 @@ function LivePage() {
         _request_id: requestId, _approve: approve,
       });
       if (error) throw error;
+      toast.success(approve ? "Student approved." : "Request rejected.");
       await reload();
     } catch (e) {
+      const msg = e instanceof Error ? e.message : "Action failed";
       console.error("review_start_request failed", e);
+      toast.error(msg);
     } finally {
       setReviewing(null);
     }
   }, [reload]);
 
-  // Realtime: refresh on snapshot/event/attempt/request changes
+  // Realtime: refresh on snapshot/event/attempt/request/audit changes
   useEffect(() => {
     const ch = supabase
       .channel("faculty-live")
@@ -320,6 +323,7 @@ function LivePage() {
       .on("postgres_changes", { event: "*", schema: "public", table: "attempt_snapshots" }, () => void reload())
       .on("postgres_changes", { event: "*", schema: "public", table: "attempts" }, () => void reload())
       .on("postgres_changes", { event: "*", schema: "public", table: "start_requests" }, () => void reload())
+      .on("postgres_changes", { event: "*", schema: "public", table: "approval_audit" }, () => void reload())
       .subscribe();
     return () => { void supabase.removeChannel(ch); };
   }, [reload]);
