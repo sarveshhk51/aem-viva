@@ -445,10 +445,11 @@ function LivePage() {
         rows={queue}
         reviewing={reviewing}
         onReview={(id, approve) => void handleReview(id, approve)}
+        onEmergency={(attemptId, action) => void handleEmergency(attemptId, action)}
       />
 
       {/* Audit log */}
-      <AuditLog rows={audit} />
+      <AuditLog rows={audit} clearing={clearingAudit} onClear={clearAuditHistory} />
 
       {/* Live grid */}
       {loading ? (
@@ -593,9 +594,10 @@ interface ApprovalQueueProps {
   rows: QueueRow[];
   reviewing: string | null;
   onReview: (requestId: string, approve: boolean) => void;
+  onEmergency: (attemptId: string, action: EmergencyAction) => void;
 }
 
-function ApprovalQueue({ rows, reviewing, onReview }: ApprovalQueueProps) {
+function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueueProps) {
   const grouped = useMemo(() => {
     const m = new Map<string, { test_title: string; rows: QueueRow[] }>();
     rows.forEach((r) => {
@@ -666,6 +668,23 @@ function ApprovalQueue({ rows, reviewing, onReview }: ApprovalQueueProps) {
                             className="px-3 py-1 text-xs rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {reviewing === r.request_id ? "…" : "Approve"}
+                          </button>
+                        </div>
+                      ) : r.status === "active" && r.attempt_id ? (
+                        <div className="flex gap-2 shrink-0">
+                          <button
+                            disabled={reviewing === r.attempt_id}
+                            onClick={() => onEmergency(r.attempt_id!, "pause")}
+                            className="px-3 py-1 text-xs rounded-lg border border-warning/40 text-warning-foreground hover:bg-warning/10 disabled:opacity-50"
+                          >
+                            Pause
+                          </button>
+                          <button
+                            disabled={reviewing === r.attempt_id}
+                            onClick={() => onEmergency(r.attempt_id!, "cancel")}
+                            className="px-3 py-1 text-xs rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                          >
+                            Cancel
                           </button>
                         </div>
                       ) : null}
