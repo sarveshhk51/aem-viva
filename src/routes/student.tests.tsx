@@ -1026,7 +1026,7 @@ function TestPage() {
                 isApproved ? "bg-success" : "bg-primary"
               }`}
             />
-            {isApproved ? "Approved" : "Waiting room"}
+            {isApproved ? "Approved" : lobbyStatus === "waiting" ? "Waiting room" : lobbyStatus}
           </div>
           <h2 className="font-display text-3xl font-semibold tracking-tight">
             {queueTest.title}
