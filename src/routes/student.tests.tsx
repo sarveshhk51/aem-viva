@@ -73,6 +73,15 @@ interface SubmittedSummary {
 }
 
 type ViolationType = "tab_switch" | "blur" | "fullscreen_exit" | "other";
+type LobbyStatus = "waiting" | "approved" | "active" | "rejected" | "cancelled" | "expired";
+
+interface LobbyRequestRow {
+  id: string;
+  test_id: string;
+  student_id: string;
+  status: "pending" | "approved" | "rejected" | "cancelled" | "expired";
+  attempt_id: string | null;
+}
 
 // ------------ Web Speech wrapper ------------
 type WebkitWindow = typeof window & {
@@ -119,6 +128,7 @@ function TestPage() {
 
   // Approval / pre-test countdown state
   const [approvedAttemptId, setApprovedAttemptId] = useState<string | null>(null);
+  const [lobbyStatus, setLobbyStatus] = useState<LobbyStatus>("waiting");
   const [countdownActive, setCountdownActive] = useState(false);
   const [countdownSec, setCountdownSec] = useState(30);
   const [permState, setPermState] = useState<"idle" | "checking" | "granted" | "denied">("idle");
@@ -250,6 +260,7 @@ function TestPage() {
       }
 
       if (req.status === "approved" && req.attempt_id && queueTest) {
+        setLobbyStatus("approved");
         setApprovedAttemptId(req.attempt_id);
         setMyPos(null);
         setAheadOfMe(0);
@@ -257,14 +268,18 @@ function TestPage() {
         return;
       }
       if (req.status === "rejected") {
+        setLobbyStatus("rejected");
         toast.error("Faculty rejected your start request.");
         setQueueTest(null);
         return;
       }
       if (req.status === "cancelled" || req.status === "expired") {
+        setLobbyStatus(req.status);
         setQueueTest(null);
         return;
       }
+
+      setLobbyStatus("waiting");
 
       const { data: pendingRows } = await supabase
         .from("start_requests")
@@ -302,6 +317,59 @@ function TestPage() {
       void supabase.removeChannel(ch);
     };
   }, [queueTest, refreshQueue]);
+
+  // Dedicated lobby subscription: listens only to this student's queue row and
+  // applies status changes directly, so the Start Test button is not dependent
+  // on audit-log ordering or a full queue refresh.
+  useEffect(() => {
+    if (!queueTest || !user) return;
+
+    const applyLobbyRow = (row: LobbyRequestRow) => {
+      if (row.test_id !== queueTest.id || row.student_id !== user.id) return;
+      if (row.status === "approved" && row.attempt_id) {
+        setLobbyStatus("approved");
+        setApprovedAttemptId(row.attempt_id);
+        setMyPos(null);
+        setAheadOfMe(0);
+        setActiveStudentName(null);
+        return;
+      }
+      if (row.status === "pending") setLobbyStatus("waiting");
+      if (row.status === "rejected") {
+        setLobbyStatus("rejected");
+        setApprovedAttemptId(null);
+        toast.error("Faculty rejected your start request.");
+        setQueueTest(null);
+      }
+      if (row.status === "cancelled" || row.status === "expired") {
+        setLobbyStatus(row.status);
+        setApprovedAttemptId(null);
+        toast.info("This lobby request is no longer active.");
+        setQueueTest(null);
+      }
+    };
+
+    const ch = supabase
+      .channel(`student-lobby-${user.id}-${queueTest.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "start_requests",
+          filter: `student_id=eq.${user.id}`,
+        },
+        (payload) => {
+          const row = (payload.new ?? payload.old) as LobbyRequestRow | null;
+          if (row) applyLobbyRow(row);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(ch);
+    };
+  }, [queueTest, user]);
 
   // ----- Timer -----
   useEffect(() => {
