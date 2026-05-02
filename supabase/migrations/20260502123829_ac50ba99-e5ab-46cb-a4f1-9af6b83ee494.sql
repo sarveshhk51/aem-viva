@@ -1,0 +1,11 @@
+REVOKE EXECUTE ON FUNCTION public._ensure_attempt_questions(uuid, uuid[]) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.review_start_request(uuid, boolean) FROM anon;
+REVOKE EXECUTE ON FUNCTION public.start_attempt(uuid) FROM anon;
+REVOKE EXECUTE ON FUNCTION public.force_zero_attempt(uuid, text) FROM anon;
+REVOKE EXECUTE ON FUNCTION public.faculty_control_attempt(uuid, text, text) FROM anon;
+REVOKE EXECUTE ON FUNCTION public.clear_approval_audit(uuid) FROM anon;
+GRANT EXECUTE ON FUNCTION public.review_start_request(uuid, boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.start_attempt(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.force_zero_attempt(uuid, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.faculty_control_attempt(uuid, text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.clear_approval_audit(uuid) TO authenticated;

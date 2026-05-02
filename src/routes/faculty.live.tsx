@@ -82,6 +82,7 @@ interface PendingRequest {
 }
 
 type FilterKind = "all" | "phone" | "multi_person";
+type EmergencyAction = "pause" | "cancel";
 
 function LivePage() {
   const { user } = useAuth();
@@ -91,6 +92,7 @@ function LivePage() {
   const [queue, setQueue] = useState<QueueRow[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [reviewing, setReviewing] = useState<string | null>(null);
+  const [clearingAudit, setClearingAudit] = useState(false);
   const [filter, setFilter] = useState<FilterKind>("all");
   const [selectedAttempt, setSelectedAttempt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -315,6 +317,48 @@ function LivePage() {
     }
   }, [reload]);
 
+  const handleEmergency = useCallback(async (attemptId: string, action: EmergencyAction) => {
+    const reason = window.prompt(
+      action === "cancel"
+        ? "Reason for cancelling this active attempt"
+        : "Reason for pausing this active attempt",
+      action === "cancel" ? "Cancelled by faculty" : "Paused by faculty",
+    );
+    if (reason === null) return;
+    setReviewing(attemptId);
+    try {
+      const { error } = await (supabase.rpc as any)("faculty_control_attempt", {
+        _attempt_id: attemptId,
+        _action: action,
+        _reason: reason.trim() || (action === "cancel" ? "Cancelled by faculty" : "Paused by faculty"),
+      });
+      if (error) throw error;
+      toast.success(action === "cancel" ? "Attempt cancelled." : "Attempt paused.");
+      await reload();
+    } catch (e) {
+      console.error("faculty_control_attempt failed", e);
+      toast.error(e instanceof Error ? e.message : "Emergency action failed");
+    } finally {
+      setReviewing(null);
+    }
+  }, [reload]);
+
+  const clearAuditHistory = useCallback(async () => {
+    if (!window.confirm("Clear approval history for your tests?")) return;
+    setClearingAudit(true);
+    try {
+      const { data, error } = await (supabase.rpc as any)("clear_approval_audit", { _test_id: null });
+      if (error) throw error;
+      toast.success(`Cleared ${data ?? 0} audit log entr${data === 1 ? "y" : "ies"}.`);
+      await reload();
+    } catch (e) {
+      console.error("clear_approval_audit failed", e);
+      toast.error(e instanceof Error ? e.message : "Could not clear history");
+    } finally {
+      setClearingAudit(false);
+    }
+  }, [reload]);
+
   // Realtime: refresh on snapshot/event/attempt/request/audit changes
   useEffect(() => {
     const ch = supabase
@@ -401,10 +445,11 @@ function LivePage() {
         rows={queue}
         reviewing={reviewing}
         onReview={(id, approve) => void handleReview(id, approve)}
+        onEmergency={(attemptId, action) => void handleEmergency(attemptId, action)}
       />
 
       {/* Audit log */}
-      <AuditLog rows={audit} />
+      <AuditLog rows={audit} clearing={clearingAudit} onClear={clearAuditHistory} />
 
       {/* Live grid */}
       {loading ? (
@@ -549,9 +594,10 @@ interface ApprovalQueueProps {
   rows: QueueRow[];
   reviewing: string | null;
   onReview: (requestId: string, approve: boolean) => void;
+  onEmergency: (attemptId: string, action: EmergencyAction) => void;
 }
 
-function ApprovalQueue({ rows, reviewing, onReview }: ApprovalQueueProps) {
+function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueueProps) {
   const grouped = useMemo(() => {
     const m = new Map<string, { test_title: string; rows: QueueRow[] }>();
     rows.forEach((r) => {
@@ -624,6 +670,23 @@ function ApprovalQueue({ rows, reviewing, onReview }: ApprovalQueueProps) {
                             {reviewing === r.request_id ? "…" : "Approve"}
                           </button>
                         </div>
+                      ) : r.status === "active" && r.attempt_id ? (
+                        <div className="flex gap-2 shrink-0">
+                          <button
+                            disabled={reviewing === r.attempt_id}
+                            onClick={() => onEmergency(r.attempt_id!, "pause")}
+                            className="px-3 py-1 text-xs rounded-lg border border-warning/40 text-warning-foreground hover:bg-warning/10 disabled:opacity-50"
+                          >
+                            Pause
+                          </button>
+                          <button
+                            disabled={reviewing === r.attempt_id}
+                            onClick={() => onEmergency(r.attempt_id!, "cancel")}
+                            className="px-3 py-1 text-xs rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       ) : null}
                     </li>
                   );
@@ -637,15 +700,24 @@ function ApprovalQueue({ rows, reviewing, onReview }: ApprovalQueueProps) {
   );
 }
 
-function AuditLog({ rows }: { rows: AuditRow[] }) {
+function AuditLog({ rows, clearing, onClear }: { rows: AuditRow[]; clearing: boolean; onClear: () => void }) {
   if (rows.length === 0) return null;
   return (
     <div className="rounded-3xl bg-background border border-border overflow-hidden">
-      <div className="px-6 py-4 border-b border-border">
-        <h2 className="font-display font-semibold">Approval audit log</h2>
-        <div className="text-xs text-muted-foreground mt-0.5">
-          Most recent 50 status transitions
+      <div className="px-6 py-4 border-b border-border flex items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display font-semibold">Approval audit log</h2>
+          <div className="text-xs text-muted-foreground mt-0.5">
+            Most recent 50 status transitions
+          </div>
         </div>
+        <button
+          disabled={clearing}
+          onClick={onClear}
+          className="px-3 py-1.5 text-xs rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 disabled:opacity-50"
+        >
+          {clearing ? "Clearing…" : "Delete history"}
+        </button>
       </div>
       <div className="divide-y divide-border max-h-80 overflow-y-auto">
         {rows.map((a) => (
