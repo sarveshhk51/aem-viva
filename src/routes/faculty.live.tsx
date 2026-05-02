@@ -700,15 +700,24 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
   );
 }
 
-function AuditLog({ rows }: { rows: AuditRow[] }) {
+function AuditLog({ rows, clearing, onClear }: { rows: AuditRow[]; clearing: boolean; onClear: () => void }) {
   if (rows.length === 0) return null;
   return (
     <div className="rounded-3xl bg-background border border-border overflow-hidden">
-      <div className="px-6 py-4 border-b border-border">
-        <h2 className="font-display font-semibold">Approval audit log</h2>
-        <div className="text-xs text-muted-foreground mt-0.5">
-          Most recent 50 status transitions
+      <div className="px-6 py-4 border-b border-border flex items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display font-semibold">Approval audit log</h2>
+          <div className="text-xs text-muted-foreground mt-0.5">
+            Most recent 50 status transitions
+          </div>
         </div>
+        <button
+          disabled={clearing}
+          onClick={onClear}
+          className="px-3 py-1.5 text-xs rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 disabled:opacity-50"
+        >
+          {clearing ? "Clearing…" : "Delete history"}
+        </button>
       </div>
       <div className="divide-y divide-border max-h-80 overflow-y-auto">
         {rows.map((a) => (
