@@ -82,6 +82,7 @@ interface PendingRequest {
 }
 
 type FilterKind = "all" | "phone" | "multi_person";
+type EmergencyAction = "pause" | "cancel";
 
 function LivePage() {
   const { user } = useAuth();
@@ -91,6 +92,7 @@ function LivePage() {
   const [queue, setQueue] = useState<QueueRow[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [reviewing, setReviewing] = useState<string | null>(null);
+  const [clearingAudit, setClearingAudit] = useState(false);
   const [filter, setFilter] = useState<FilterKind>("all");
   const [selectedAttempt, setSelectedAttempt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -312,6 +314,48 @@ function LivePage() {
       toast.error(msg);
     } finally {
       setReviewing(null);
+    }
+  }, [reload]);
+
+  const handleEmergency = useCallback(async (attemptId: string, action: EmergencyAction) => {
+    const reason = window.prompt(
+      action === "cancel"
+        ? "Reason for cancelling this active attempt"
+        : "Reason for pausing this active attempt",
+      action === "cancel" ? "Cancelled by faculty" : "Paused by faculty",
+    );
+    if (reason === null) return;
+    setReviewing(attemptId);
+    try {
+      const { error } = await (supabase.rpc as any)("faculty_control_attempt", {
+        _attempt_id: attemptId,
+        _action: action,
+        _reason: reason.trim() || (action === "cancel" ? "Cancelled by faculty" : "Paused by faculty"),
+      });
+      if (error) throw error;
+      toast.success(action === "cancel" ? "Attempt cancelled." : "Attempt paused.");
+      await reload();
+    } catch (e) {
+      console.error("faculty_control_attempt failed", e);
+      toast.error(e instanceof Error ? e.message : "Emergency action failed");
+    } finally {
+      setReviewing(null);
+    }
+  }, [reload]);
+
+  const clearAuditHistory = useCallback(async () => {
+    if (!window.confirm("Clear approval history for your tests?")) return;
+    setClearingAudit(true);
+    try {
+      const { data, error } = await (supabase.rpc as any)("clear_approval_audit", { _test_id: null });
+      if (error) throw error;
+      toast.success(`Cleared ${data ?? 0} audit log entr${data === 1 ? "y" : "ies"}.`);
+      await reload();
+    } catch (e) {
+      console.error("clear_approval_audit failed", e);
+      toast.error(e instanceof Error ? e.message : "Could not clear history");
+    } finally {
+      setClearingAudit(false);
     }
   }, [reload]);
 
