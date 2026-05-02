@@ -442,6 +442,9 @@ function TestPage() {
           if (newRow.status === "in_progress") {
             setPaused(false);
             toast.success("Resume approved by faculty.");
+          } else if (newRow.status === "paused") {
+            setPaused(true);
+            toast.info("Faculty paused this viva.");
           } else if (newRow.status === "locked") {
             setLocked(true);
             setPaused(false);
