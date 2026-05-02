@@ -695,6 +695,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      _ensure_attempt_questions: {
+        Args: { _attempt_id: string; _picked?: string[] }
+        Returns: undefined
+      }
       _pick_random_ids: {
         Args: { _n: number; _pool: string[] }
         Returns: string[]
@@ -709,6 +713,11 @@ export type Database = {
       }
       claim_active_session: {
         Args: { _token: string; _user_agent?: string }
+        Returns: undefined
+      }
+      clear_approval_audit: { Args: { _test_id?: string }; Returns: number }
+      faculty_control_attempt: {
+        Args: { _action: string; _attempt_id: string; _reason?: string }
         Returns: undefined
       }
       force_zero_attempt: {
