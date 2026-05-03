@@ -14,6 +14,7 @@ interface TestRow {
   title: string;
   classroom_id: string;
   classroom_name: string;
+  results_published_at: string | null;
 }
 
 interface AttemptRow {
