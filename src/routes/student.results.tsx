@@ -87,7 +87,7 @@ function ResultsPage() {
     void load();
   }, [load]);
 
-  const submitted = rows.filter((r) => r.status === "submitted");
+  const submitted = rows.filter((r) => r.status === "submitted" && r.results_published);
   const best = submitted.reduce(
     (acc, r) => (r.score_pct !== null && r.score_pct > acc ? r.score_pct : acc),
     0,
