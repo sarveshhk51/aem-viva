@@ -585,6 +585,7 @@ export type Database = {
           proctor_fps: number
           proctor_resize: number
           questions_per_student: number
+          results_published_at: string | null
           starts_at: string | null
           status: Database["public"]["Enums"]["test_status"]
           title: string
@@ -603,6 +604,7 @@ export type Database = {
           proctor_fps?: number
           proctor_resize?: number
           questions_per_student?: number
+          results_published_at?: string | null
           starts_at?: string | null
           status?: Database["public"]["Enums"]["test_status"]
           title: string
@@ -621,6 +623,7 @@ export type Database = {
           proctor_fps?: number
           proctor_resize?: number
           questions_per_student?: number
+          results_published_at?: string | null
           starts_at?: string | null
           status?: Database["public"]["Enums"]["test_status"]
           title?: string
@@ -716,6 +719,7 @@ export type Database = {
         Returns: undefined
       }
       clear_approval_audit: { Args: { _test_id?: string }; Returns: number }
+      clear_test_logs: { Args: { _test_id: string }; Returns: Json }
       faculty_control_attempt: {
         Args: { _action: string; _attempt_id: string; _reason?: string }
         Returns: undefined
@@ -767,6 +771,10 @@ export type Database = {
           _title: string
         }
         Returns: number
+      }
+      publish_test_results: {
+        Args: { _publish: boolean; _test_id: string }
+        Returns: string
       }
       release_active_session: { Args: { _token: string }; Returns: undefined }
       request_resume: {
