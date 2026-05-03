@@ -78,7 +78,7 @@ function ResultsPage() {
       }
       const { data: t } = await supabase
         .from("tests")
-        .select("id,title,classroom_id,created_at")
+        .select("id,title,classroom_id,created_at,results_published_at")
         .in("classroom_id", classIds)
         .order("created_at", { ascending: false });
       if (cancelled) return;
@@ -87,6 +87,7 @@ function ResultsPage() {
         title: row.title,
         classroom_id: row.classroom_id,
         classroom_name: clsMap.get(row.classroom_id) ?? "Classroom",
+        results_published_at: row.results_published_at,
       }));
       setTests(rows);
       setActiveTest(rows[0] ?? null);
