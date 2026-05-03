@@ -68,7 +68,9 @@ function RootShell({ children }: { children: React.ReactNode }) {
 function RootComponent() {
   return (
     <AuthProvider>
-      <Outlet />
+      <DeviceGuard>
+        <Outlet />
+      </DeviceGuard>
       <Toaster position="top-center" richColors />
     </AuthProvider>
   );
