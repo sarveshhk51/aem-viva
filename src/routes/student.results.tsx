@@ -155,7 +155,9 @@ function ResultsPage() {
                 </h3>
                 <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                   <span>
-                    {r.correct_count ?? 0}/{r.total_questions} correct
+                    {r.status === "submitted" && !r.results_published
+                      ? `${r.total_questions} questions`
+                      : `${r.correct_count ?? 0}/${r.total_questions} correct`}
                   </span>
                   {r.submitted_at && (
                     <span>{new Date(r.submitted_at).toLocaleString()}</span>
@@ -169,10 +171,14 @@ function ResultsPage() {
               </div>
               <div className="text-right">
                 <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Score
+                  {r.status === "submitted" && !r.results_published ? "Status" : "Score"}
                 </div>
                 <div className="font-display text-2xl font-semibold text-gradient">
-                  {r.score_pct !== null ? `${Math.round(r.score_pct)}%` : "—"}
+                  {r.status !== "submitted"
+                    ? "—"
+                    : !r.results_published
+                    ? <span className="text-base text-muted-foreground italic">Result Pending</span>
+                    : r.score_pct !== null ? `${Math.round(r.score_pct)}%` : "—"}
                 </div>
               </div>
             </motion.div>
