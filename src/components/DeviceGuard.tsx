@@ -12,10 +12,11 @@ export function DeviceGuard({ children }: { children: React.ReactNode }) {
       if (typeof window === "undefined") return;
       const ua = navigator.userAgent || "";
       const mobileUA = /iPhone|iPad|iPod|Android|Mobile|Tablet|Silk|Kindle|Opera Mini|IEMobile|webOS/i.test(ua);
-      const small = window.innerWidth < 1024;
       const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
-      const touch = (navigator.maxTouchPoints ?? 0) > 1;
-      setBlocked(mobileUA || (small && coarse && touch) || small);
+      const touchOnly = (navigator.maxTouchPoints ?? 0) > 1 && coarse;
+      // Block phones/tablets by UA, or any device whose primary input is touch.
+      // Don't block on small window width alone — desktop users often resize.
+      setBlocked(mobileUA || touchOnly);
     };
     check();
     window.addEventListener("resize", check);
