@@ -27,6 +27,7 @@ interface ResultRow {
   correct_count: number | null;
   auto_submitted: boolean;
   auto_submit_reason: string | null;
+  results_published: boolean;
 }
 
 function ResultsPage() {
@@ -49,9 +50,9 @@ function ResultsPage() {
     const { data: tests } = testIds.length
       ? await supabase
           .from("tests")
-          .select("id,title,classroom_id")
+          .select("id,title,classroom_id,results_published_at")
           .in("id", testIds)
-      : { data: [] as { id: string; title: string; classroom_id: string }[] };
+      : { data: [] as { id: string; title: string; classroom_id: string; results_published_at: string | null }[] };
     const classroomIds = Array.from(new Set((tests ?? []).map((t) => t.classroom_id)));
     const { data: cls } = classroomIds.length
       ? await supabase.from("classrooms").select("id,name").in("id", classroomIds)
@@ -62,18 +63,20 @@ function ResultsPage() {
     setRows(
       (attempts ?? []).map((a) => {
         const t = tMap.get(a.test_id);
+        const published = !!t?.results_published_at;
         return {
           id: a.id,
           test_id: a.test_id,
           test_title: t?.title ?? "Viva",
           classroom_name: t ? (cMap.get(t.classroom_id) ?? "Classroom") : "Classroom",
-          score_pct: a.score_pct === null ? null : Number(a.score_pct),
+          score_pct: published ? (a.score_pct === null ? null : Number(a.score_pct)) : null,
           status: a.status,
           submitted_at: a.submitted_at,
           total_questions: a.total_questions,
-          correct_count: a.correct_count,
+          correct_count: published ? a.correct_count : null,
           auto_submitted: a.auto_submitted,
           auto_submit_reason: a.auto_submit_reason,
+          results_published: published,
         };
       }),
     );
@@ -84,7 +87,7 @@ function ResultsPage() {
     void load();
   }, [load]);
 
-  const submitted = rows.filter((r) => r.status === "submitted");
+  const submitted = rows.filter((r) => r.status === "submitted" && r.results_published);
   const best = submitted.reduce(
     (acc, r) => (r.score_pct !== null && r.score_pct > acc ? r.score_pct : acc),
     0,
@@ -152,7 +155,9 @@ function ResultsPage() {
                 </h3>
                 <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                   <span>
-                    {r.correct_count ?? 0}/{r.total_questions} correct
+                    {r.status === "submitted" && !r.results_published
+                      ? `${r.total_questions} questions`
+                      : `${r.correct_count ?? 0}/${r.total_questions} correct`}
                   </span>
                   {r.submitted_at && (
                     <span>{new Date(r.submitted_at).toLocaleString()}</span>
@@ -166,10 +171,14 @@ function ResultsPage() {
               </div>
               <div className="text-right">
                 <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Score
+                  {r.status === "submitted" && !r.results_published ? "Status" : "Score"}
                 </div>
                 <div className="font-display text-2xl font-semibold text-gradient">
-                  {r.score_pct !== null ? `${Math.round(r.score_pct)}%` : "—"}
+                  {r.status !== "submitted"
+                    ? "—"
+                    : !r.results_published
+                    ? <span className="text-base text-muted-foreground italic">Result Pending</span>
+                    : r.score_pct !== null ? `${Math.round(r.score_pct)}%` : "—"}
                 </div>
               </div>
             </motion.div>

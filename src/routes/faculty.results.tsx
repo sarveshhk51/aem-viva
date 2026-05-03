@@ -14,6 +14,7 @@ interface TestRow {
   title: string;
   classroom_id: string;
   classroom_name: string;
+  results_published_at: string | null;
 }
 
 interface AttemptRow {
@@ -55,6 +56,46 @@ function ResultsPage() {
   const [answers, setAnswers] = useState<AnswerRow[]>([]);
   const [loadingAnswers, setLoadingAnswers] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [clearingLogs, setClearingLogs] = useState(false);
+
+  const togglePublish = async () => {
+    if (!activeTest) return;
+    const willPublish = !activeTest.results_published_at;
+    if (!willPublish && !window.confirm("Hide results from students?")) return;
+    setPublishing(true);
+    try {
+      const { data, error } = await supabase.rpc("publish_test_results", {
+        _test_id: activeTest.id,
+        _publish: willPublish,
+      });
+      if (error) throw error;
+      const ts = (data as string | null) ?? null;
+      setActiveTest({ ...activeTest, results_published_at: willPublish ? ts ?? new Date().toISOString() : null });
+      setTests((prev) => prev.map((t) => t.id === activeTest.id ? { ...t, results_published_at: willPublish ? ts ?? new Date().toISOString() : null } : t));
+      toast.success(willPublish ? "Results published to students." : "Results hidden.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Action failed");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const clearLogs = async () => {
+    if (!activeTest) return;
+    if (!window.confirm("Delete all violation and proctor detection logs for this test?")) return;
+    setClearingLogs(true);
+    try {
+      const { data, error } = await supabase.rpc("clear_test_logs", { _test_id: activeTest.id });
+      if (error) throw error;
+      const r = data as { violations?: number; proctor_events?: number } | null;
+      toast.success(`Cleared ${r?.violations ?? 0} violations and ${r?.proctor_events ?? 0} detections.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Action failed");
+    } finally {
+      setClearingLogs(false);
+    }
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -77,7 +118,7 @@ function ResultsPage() {
       }
       const { data: t } = await supabase
         .from("tests")
-        .select("id,title,classroom_id,created_at")
+        .select("id,title,classroom_id,created_at,results_published_at")
         .in("classroom_id", classIds)
         .order("created_at", { ascending: false });
       if (cancelled) return;
@@ -86,6 +127,7 @@ function ResultsPage() {
         title: row.title,
         classroom_id: row.classroom_id,
         classroom_name: clsMap.get(row.classroom_id) ?? "Classroom",
+        results_published_at: row.results_published_at,
       }));
       setTests(rows);
       setActiveTest(rows[0] ?? null);
@@ -312,6 +354,24 @@ function ResultsPage() {
                 </option>
               ))}
             </select>
+            <button
+              onClick={() => void togglePublish()}
+              disabled={!activeTest || publishing}
+              className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-xl border border-border bg-background hover:bg-secondary disabled:opacity-40 transition-colors"
+            >
+              {publishing
+                ? "…"
+                : activeTest?.results_published_at
+                ? "Unpublish results"
+                : "Publish results"}
+            </button>
+            <button
+              onClick={() => void clearLogs()}
+              disabled={!activeTest || clearingLogs}
+              className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-xl border border-destructive/40 text-destructive hover:bg-destructive/10 disabled:opacity-40 transition-colors"
+            >
+              {clearingLogs ? "Clearing…" : "Clear logs"}
+            </button>
             <button
               onClick={() => void exportToExcel()}
               disabled={exporting || attempts.length === 0}
