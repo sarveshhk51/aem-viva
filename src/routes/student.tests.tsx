@@ -387,32 +387,56 @@ function TestPage() {
   }, [attempt, submitted, locked]);
 
   // ----- Anti-cheat (tab/blur/fullscreen) -----
+  // Strict mode: each violation increments a counter. After 3 total
+  // violations the attempt is auto-submitted with a zero score.
+  const violationCountRef = useRef(0);
+  const VIOLATION_AUTO_LIMIT = 3;
+
   useEffect(() => {
     if (!attempt || submitted || locked) return;
     const logViolation = async (type: ViolationType) => {
       const a = attemptRef.current;
       if (!a) return;
-      await supabase
-        .from("violations")
-        .insert({ attempt_id: a.id, type, details: { at: Date.now() } });
+      try {
+        await supabase
+          .from("violations")
+          .insert({ attempt_id: a.id, type, details: { at: Date.now() } });
+      } catch { /* non-fatal */ }
     };
-    const triggerPause = async (type: ViolationType) => {
+    const handleViolation = async (type: ViolationType) => {
       const a = attemptRef.current;
       if (!a || submittedRef.current) return;
       await logViolation(type);
-      setPaused(true);
-      const { error } = await supabase.rpc("request_resume", {
-        _attempt_id: a.id,
-        _reason: `Auto: ${type}`,
-      });
-      if (error) toast.error(error.message);
+      violationCountRef.current += 1;
+      const n = violationCountRef.current;
+      if (n >= VIOLATION_AUTO_LIMIT) {
+        toast.error("Repeated violations — auto-submitting with zero.");
+        try {
+          await supabase.rpc("force_zero_attempt", {
+            _attempt_id: a.id,
+            _reason: `${type} x${n}`,
+          });
+        } catch { /* ignore */ }
+        setLocked(true);
+        setSubmitted(true);
+        return;
+      }
+      toast.warning(
+        `Warning ${n}/${VIOLATION_AUTO_LIMIT}: ${type.replace("_", " ")} detected.`,
+      );
+      // Try to re-enter fullscreen automatically on exit
+      if (type === "fullscreen_exit") {
+        try {
+          await document.documentElement.requestFullscreen?.();
+        } catch { /* user must re-enter manually */ }
+      }
     };
     const onVis = () => {
-      if (document.hidden) void triggerPause("tab_switch");
+      if (document.hidden) void handleViolation("tab_switch");
     };
-    const onBlur = () => void triggerPause("blur");
+    const onBlur = () => void handleViolation("blur");
     const onFs = () => {
-      if (!document.fullscreenElement) void triggerPause("fullscreen_exit");
+      if (!document.fullscreenElement) void handleViolation("fullscreen_exit");
     };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("blur", onBlur);
