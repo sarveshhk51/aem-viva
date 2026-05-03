@@ -56,6 +56,46 @@ function ResultsPage() {
   const [answers, setAnswers] = useState<AnswerRow[]>([]);
   const [loadingAnswers, setLoadingAnswers] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [clearingLogs, setClearingLogs] = useState(false);
+
+  const togglePublish = async () => {
+    if (!activeTest) return;
+    const willPublish = !activeTest.results_published_at;
+    if (!willPublish && !window.confirm("Hide results from students?")) return;
+    setPublishing(true);
+    try {
+      const { data, error } = await supabase.rpc("publish_test_results", {
+        _test_id: activeTest.id,
+        _publish: willPublish,
+      });
+      if (error) throw error;
+      const ts = (data as string | null) ?? null;
+      setActiveTest({ ...activeTest, results_published_at: willPublish ? ts ?? new Date().toISOString() : null });
+      setTests((prev) => prev.map((t) => t.id === activeTest.id ? { ...t, results_published_at: willPublish ? ts ?? new Date().toISOString() : null } : t));
+      toast.success(willPublish ? "Results published to students." : "Results hidden.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Action failed");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const clearLogs = async () => {
+    if (!activeTest) return;
+    if (!window.confirm("Delete all violation and proctor detection logs for this test?")) return;
+    setClearingLogs(true);
+    try {
+      const { data, error } = await supabase.rpc("clear_test_logs", { _test_id: activeTest.id });
+      if (error) throw error;
+      const r = data as { violations?: number; proctor_events?: number } | null;
+      toast.success(`Cleared ${r?.violations ?? 0} violations and ${r?.proctor_events ?? 0} detections.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Action failed");
+    } finally {
+      setClearingLogs(false);
+    }
+  };
 
   useEffect(() => {
     if (!user) return;
