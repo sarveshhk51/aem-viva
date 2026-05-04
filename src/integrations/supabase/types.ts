@@ -205,6 +205,7 @@ export type Database = {
           auto_submitted: boolean
           correct_count: number | null
           ends_at: string
+          faculty_remark: string | null
           id: string
           multi_person_strikes: number
           phone_strikes: number
@@ -221,6 +222,7 @@ export type Database = {
           auto_submitted?: boolean
           correct_count?: number | null
           ends_at: string
+          faculty_remark?: string | null
           id?: string
           multi_person_strikes?: number
           phone_strikes?: number
@@ -237,6 +239,7 @@ export type Database = {
           auto_submitted?: boolean
           correct_count?: number | null
           ends_at?: string
+          faculty_remark?: string | null
           id?: string
           multi_person_strikes?: number
           phone_strikes?: number
@@ -789,6 +792,18 @@ export type Database = {
       review_start_request: {
         Args: { _approve: boolean; _request_id: string }
         Returns: string
+      }
+      save_attempt_question_score: {
+        Args: {
+          _aq_id: string
+          _faculty_remark: string
+          _faculty_score: number
+        }
+        Returns: Json
+      }
+      set_attempt_remark: {
+        Args: { _attempt_id: string; _remark: string }
+        Returns: undefined
       }
       start_attempt: { Args: { _test_id: string }; Returns: string }
       submit_attempt: { Args: { _attempt_id: string }; Returns: number }
