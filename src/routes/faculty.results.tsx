@@ -27,6 +27,10 @@ interface AttemptRow {
   submitted_at: string | null;
   started_at: string;
   student_name: string;
+  faculty_remark: string | null;
+  remarkDraft: string;
+  remarkSaving?: boolean;
+  remarkSaved?: boolean;
 }
 
 interface AnswerRow {
