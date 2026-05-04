@@ -192,6 +192,11 @@ function ResultsPage() {
                     </span>
                   )}
                 </div>
+                {r.faculty_remark && (
+                  <p className="mt-2 text-sm text-foreground/80 italic">
+                    “{r.faculty_remark}” <span className="not-italic text-xs text-muted-foreground">— Faculty</span>
+                  </p>
+                )}
               </div>
               <div className="text-right">
                 <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
