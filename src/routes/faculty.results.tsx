@@ -152,7 +152,7 @@ function ResultsPage() {
       const { data: atts } = await supabase
         .from("attempts")
         .select(
-          "id,student_id,status,score_pct,correct_count,total_questions,submitted_at,started_at"
+          "id,student_id,status,score_pct,correct_count,total_questions,submitted_at,started_at,faculty_remark"
         )
         .eq("test_id", activeTest.id)
         .order("score_pct", { ascending: false, nullsFirst: false });
@@ -170,6 +170,8 @@ function ResultsPage() {
         (atts ?? []).map((a) => ({
           ...a,
           student_name: displayName(map.get(a.student_id) ?? null),
+          faculty_remark: a.faculty_remark ?? null,
+          remarkDraft: a.faculty_remark ?? "",
         }))
       );
     })();
