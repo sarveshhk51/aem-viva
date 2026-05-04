@@ -87,6 +87,28 @@ function ResultsPage() {
     void load();
   }, [load]);
 
+  // Realtime: refresh whenever any of my attempts change (faculty editing marks)
+  // or any of my tests are published/unpublished.
+  useEffect(() => {
+    if (!user) return;
+    const ch = supabase
+      .channel(`student-results-${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "attempts", filter: `student_id=eq.${user.id}` },
+        () => void load(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "tests" },
+        () => void load(),
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(ch);
+    };
+  }, [user, load]);
+
   const submitted = rows.filter((r) => r.status === "submitted" && r.results_published);
   const best = submitted.reduce(
     (acc, r) => (r.score_pct !== null && r.score_pct > acc ? r.score_pct : acc),
