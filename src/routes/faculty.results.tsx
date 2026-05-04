@@ -624,9 +624,10 @@ function AnswerCard({
         />
         <button
           onClick={onSave}
-          className="text-xs font-medium px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground hover:opacity-90"
+          disabled={saving === "saving"}
+          className="text-xs font-medium px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-50"
         >
-          Save
+          {saving === "saving" ? "Saving…" : saving === "saved" ? "✓ Saved" : "Save"}
         </button>
       </div>
     </div>
