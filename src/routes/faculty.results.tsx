@@ -66,7 +66,17 @@ function ResultsPage() {
   const togglePublish = async () => {
     if (!activeTest) return;
     const willPublish = !activeTest.results_published_at;
-    if (!willPublish && !window.confirm("Hide results from students?")) return;
+    if (willPublish) {
+      const missing = attempts.filter(
+        (a) => a.status === "submitted" && !(a.faculty_remark && a.faculty_remark.trim()),
+      );
+      if (missing.length > 0) {
+        toast.error(`Add an overall remark for ${missing.length} student(s) before publishing.`);
+        return;
+      }
+    } else if (!window.confirm("Hide results from students?")) {
+      return;
+    }
     setPublishing(true);
     try {
       const { data, error } = await supabase.rpc("publish_test_results", {
