@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { motion } from "framer-motion";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName, type Profile } from "@/lib/auth";
@@ -27,6 +27,10 @@ interface AttemptRow {
   submitted_at: string | null;
   started_at: string;
   student_name: string;
+  faculty_remark: string | null;
+  remarkDraft: string;
+  remarkSaving?: boolean;
+  remarkSaved?: boolean;
 }
 
 interface AnswerRow {
@@ -62,7 +66,17 @@ function ResultsPage() {
   const togglePublish = async () => {
     if (!activeTest) return;
     const willPublish = !activeTest.results_published_at;
-    if (!willPublish && !window.confirm("Hide results from students?")) return;
+    if (willPublish) {
+      const missing = attempts.filter(
+        (a) => a.status === "submitted" && !(a.faculty_remark && a.faculty_remark.trim()),
+      );
+      if (missing.length > 0) {
+        toast.error(`Add an overall remark for ${missing.length} student(s) before publishing.`);
+        return;
+      }
+    } else if (!window.confirm("Hide results from students?")) {
+      return;
+    }
     setPublishing(true);
     try {
       const { data, error } = await supabase.rpc("publish_test_results", {
@@ -148,7 +162,7 @@ function ResultsPage() {
       const { data: atts } = await supabase
         .from("attempts")
         .select(
-          "id,student_id,status,score_pct,correct_count,total_questions,submitted_at,started_at"
+          "id,student_id,status,score_pct,correct_count,total_questions,submitted_at,started_at,faculty_remark"
         )
         .eq("test_id", activeTest.id)
         .order("score_pct", { ascending: false, nullsFirst: false });
@@ -166,6 +180,8 @@ function ResultsPage() {
         (atts ?? []).map((a) => ({
           ...a,
           student_name: displayName(map.get(a.student_id) ?? null),
+          faculty_remark: a.faculty_remark ?? null,
+          remarkDraft: a.faculty_remark ?? "",
         }))
       );
     })();
@@ -212,24 +228,60 @@ function ResultsPage() {
   const updateAnswer = (id: string, patch: Partial<AnswerRow>) =>
     setAnswers((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
 
+  const [savingMap, setSavingMap] = useState<Record<string, "saving" | "saved" | undefined>>({});
+
   const saveOverride = async (a: AnswerRow) => {
-    // Re-apply tiered marking rule on save so marks_awarded matches the override.
-    const effective = a.faculty_score ?? a.ai_score ?? 0;
-    const marks =
-      effective >= 75 ? a.max_marks : effective >= 60 ? a.max_marks / 2 : 0;
-    const { error } = await supabase
-      .from("attempt_questions")
-      .update({
-        faculty_score: a.faculty_score,
-        faculty_remark: a.faculty_remark,
-        marks_awarded: marks,
-      })
-      .eq("id", a.id);
-    if (error) toast.error(error.message);
-    else {
-      updateAnswer(a.id, { marks_awarded: marks });
-      toast.success("Saved.");
+    setSavingMap((m) => ({ ...m, [a.id]: "saving" }));
+    try {
+      const { data, error } = await supabase.rpc("save_attempt_question_score", {
+        _aq_id: a.id,
+        _faculty_score: a.faculty_score as unknown as number,
+        _faculty_remark: (a.faculty_remark ?? "") as string,
+      });
+      if (error) throw error;
+      const r = data as { marks_awarded: number; score_pct: number; correct_count: number; attempt_id: string } | null;
+      if (r) {
+        updateAnswer(a.id, { marks_awarded: Number(r.marks_awarded) });
+        // Reflect new attempt totals locally (also arrives via realtime)
+        setAttempts((prev) =>
+          prev.map((row) =>
+            row.id === r.attempt_id
+              ? { ...row, score_pct: Number(r.score_pct), correct_count: r.correct_count }
+              : row,
+          ),
+        );
+      }
+      setSavingMap((m) => ({ ...m, [a.id]: "saved" }));
+      setTimeout(() => setSavingMap((m) => ({ ...m, [a.id]: undefined })), 1500);
+    } catch (e) {
+      setSavingMap((m) => ({ ...m, [a.id]: undefined }));
+      toast.error(e instanceof Error ? e.message : "Failed to update marks");
     }
+  };
+
+  // Debounced overall remark save
+  const remarkTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const queueRemarkSave = (attemptId: string, value: string) => {
+    setAttempts((prev) =>
+      prev.map((r) => (r.id === attemptId ? { ...r, remarkDraft: value, remarkSaved: false } : r)),
+    );
+    if (remarkTimers.current[attemptId]) clearTimeout(remarkTimers.current[attemptId]);
+    remarkTimers.current[attemptId] = setTimeout(async () => {
+      setAttempts((prev) => prev.map((r) => (r.id === attemptId ? { ...r, remarkSaving: true } : r)));
+      const { error } = await supabase.rpc("set_attempt_remark", {
+        _attempt_id: attemptId,
+        _remark: value,
+      });
+      setAttempts((prev) =>
+        prev.map((r) =>
+          r.id === attemptId
+            ? { ...r, remarkSaving: false, remarkSaved: !error, faculty_remark: error ? r.faculty_remark : (value.trim() || null) }
+            : r,
+        ),
+      );
+      if (error) toast.error(error.message);
+      else setTimeout(() => setAttempts((prev) => prev.map((r) => r.id === attemptId ? { ...r, remarkSaved: false } : r)), 1500);
+    }, 500);
   };
 
   const exportToExcel = async () => {
@@ -462,6 +514,21 @@ function ResultsPage() {
 
                     {openStudent === a.id && (
                       <div className="px-6 py-5 border-t border-border bg-surface/50 space-y-3">
+                        <div className="rounded-2xl bg-background border border-border p-4">
+                          <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
+                            <span>Overall remark <span className="text-destructive">*</span> (required to publish)</span>
+                            <span className="text-[10px]">
+                              {a.remarkSaving ? "Saving…" : a.remarkSaved ? "✓ Saved" : a.faculty_remark ? "Saved" : "Not set"}
+                            </span>
+                          </label>
+                          <textarea
+                            value={a.remarkDraft}
+                            onChange={(e) => queueRemarkSave(a.id, e.target.value)}
+                            placeholder="Summary remark for this student (e.g. strong on theory, weak on examples)"
+                            rows={2}
+                            className="mt-2 w-full px-3 py-2 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                          />
+                        </div>
                         {loadingAnswers ? (
                           <div className="text-sm text-muted-foreground">Loading answers…</div>
                         ) : answers.length === 0 ? (
@@ -471,6 +538,7 @@ function ResultsPage() {
                             <AnswerCard
                               key={ans.id}
                               answer={ans}
+                              saving={savingMap[ans.id]}
                               onChange={(patch) => updateAnswer(ans.id, patch)}
                               onSave={() => saveOverride(ans)}
                             />
@@ -493,10 +561,12 @@ function AnswerCard({
   answer,
   onChange,
   onSave,
+  saving,
 }: {
   answer: AnswerRow;
   onChange: (patch: Partial<AnswerRow>) => void;
   onSave: () => void;
+  saving?: "saving" | "saved";
 }) {
   const aiScore = answer.ai_score ?? 0;
   return (
@@ -564,9 +634,10 @@ function AnswerCard({
         />
         <button
           onClick={onSave}
-          className="text-xs font-medium px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground hover:opacity-90"
+          disabled={saving === "saving"}
+          className="text-xs font-medium px-3 py-1.5 rounded-lg bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-50"
         >
-          Save
+          {saving === "saving" ? "Saving…" : saving === "saved" ? "✓ Saved" : "Save"}
         </button>
       </div>
     </div>

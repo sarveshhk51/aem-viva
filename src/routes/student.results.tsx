@@ -28,6 +28,7 @@ interface ResultRow {
   auto_submitted: boolean;
   auto_submit_reason: string | null;
   results_published: boolean;
+  faculty_remark: string | null;
 }
 
 function ResultsPage() {
@@ -41,7 +42,7 @@ function ResultsPage() {
     const { data: attempts } = await supabase
       .from("attempts")
       .select(
-        "id,test_id,score_pct,status,submitted_at,total_questions,correct_count,auto_submitted,auto_submit_reason",
+        "id,test_id,score_pct,status,submitted_at,total_questions,correct_count,auto_submitted,auto_submit_reason,faculty_remark",
       )
       .eq("student_id", user.id)
       .order("submitted_at", { ascending: false, nullsFirst: false });
@@ -77,6 +78,7 @@ function ResultsPage() {
           auto_submitted: a.auto_submitted,
           auto_submit_reason: a.auto_submit_reason,
           results_published: published,
+          faculty_remark: published ? a.faculty_remark ?? null : null,
         };
       }),
     );
@@ -86,6 +88,28 @@ function ResultsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Realtime: refresh whenever any of my attempts change (faculty editing marks)
+  // or any of my tests are published/unpublished.
+  useEffect(() => {
+    if (!user) return;
+    const ch = supabase
+      .channel(`student-results-${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "attempts", filter: `student_id=eq.${user.id}` },
+        () => void load(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "tests" },
+        () => void load(),
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(ch);
+    };
+  }, [user, load]);
 
   const submitted = rows.filter((r) => r.status === "submitted" && r.results_published);
   const best = submitted.reduce(
@@ -168,6 +192,11 @@ function ResultsPage() {
                     </span>
                   )}
                 </div>
+                {r.faculty_remark && (
+                  <p className="mt-2 text-sm text-foreground/80 italic">
+                    “{r.faculty_remark}” <span className="not-italic text-xs text-muted-foreground">— Faculty</span>
+                  </p>
+                )}
               </div>
               <div className="text-right">
                 <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
