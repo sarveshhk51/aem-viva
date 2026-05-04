@@ -551,10 +551,12 @@ function AnswerCard({
   answer,
   onChange,
   onSave,
+  saving,
 }: {
   answer: AnswerRow;
   onChange: (patch: Partial<AnswerRow>) => void;
   onSave: () => void;
+  saving?: "saving" | "saved";
 }) {
   const aiScore = answer.ai_score ?? 0;
   return (
