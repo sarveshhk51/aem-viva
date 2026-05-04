@@ -218,24 +218,60 @@ function ResultsPage() {
   const updateAnswer = (id: string, patch: Partial<AnswerRow>) =>
     setAnswers((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
 
+  const [savingMap, setSavingMap] = useState<Record<string, "saving" | "saved" | undefined>>({});
+
   const saveOverride = async (a: AnswerRow) => {
-    // Re-apply tiered marking rule on save so marks_awarded matches the override.
-    const effective = a.faculty_score ?? a.ai_score ?? 0;
-    const marks =
-      effective >= 75 ? a.max_marks : effective >= 60 ? a.max_marks / 2 : 0;
-    const { error } = await supabase
-      .from("attempt_questions")
-      .update({
-        faculty_score: a.faculty_score,
-        faculty_remark: a.faculty_remark,
-        marks_awarded: marks,
-      })
-      .eq("id", a.id);
-    if (error) toast.error(error.message);
-    else {
-      updateAnswer(a.id, { marks_awarded: marks });
-      toast.success("Saved.");
+    setSavingMap((m) => ({ ...m, [a.id]: "saving" }));
+    try {
+      const { data, error } = await supabase.rpc("save_attempt_question_score", {
+        _aq_id: a.id,
+        _faculty_score: a.faculty_score,
+        _faculty_remark: a.faculty_remark,
+      });
+      if (error) throw error;
+      const r = data as { marks_awarded: number; score_pct: number; correct_count: number; attempt_id: string } | null;
+      if (r) {
+        updateAnswer(a.id, { marks_awarded: Number(r.marks_awarded) });
+        // Reflect new attempt totals locally (also arrives via realtime)
+        setAttempts((prev) =>
+          prev.map((row) =>
+            row.id === r.attempt_id
+              ? { ...row, score_pct: Number(r.score_pct), correct_count: r.correct_count }
+              : row,
+          ),
+        );
+      }
+      setSavingMap((m) => ({ ...m, [a.id]: "saved" }));
+      setTimeout(() => setSavingMap((m) => ({ ...m, [a.id]: undefined })), 1500);
+    } catch (e) {
+      setSavingMap((m) => ({ ...m, [a.id]: undefined }));
+      toast.error(e instanceof Error ? e.message : "Failed to update marks");
     }
+  };
+
+  // Debounced overall remark save
+  const remarkTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const queueRemarkSave = (attemptId: string, value: string) => {
+    setAttempts((prev) =>
+      prev.map((r) => (r.id === attemptId ? { ...r, remarkDraft: value, remarkSaved: false } : r)),
+    );
+    if (remarkTimers.current[attemptId]) clearTimeout(remarkTimers.current[attemptId]);
+    remarkTimers.current[attemptId] = setTimeout(async () => {
+      setAttempts((prev) => prev.map((r) => (r.id === attemptId ? { ...r, remarkSaving: true } : r)));
+      const { error } = await supabase.rpc("set_attempt_remark", {
+        _attempt_id: attemptId,
+        _remark: value,
+      });
+      setAttempts((prev) =>
+        prev.map((r) =>
+          r.id === attemptId
+            ? { ...r, remarkSaving: false, remarkSaved: !error, faculty_remark: error ? r.faculty_remark : (value.trim() || null) }
+            : r,
+        ),
+      );
+      if (error) toast.error(error.message);
+      else setTimeout(() => setAttempts((prev) => prev.map((r) => r.id === attemptId ? { ...r, remarkSaved: false } : r)), 1500);
+    }, 500);
   };
 
   const exportToExcel = async () => {
