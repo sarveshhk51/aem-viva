@@ -225,7 +225,7 @@ function ResultsPage() {
     try {
       const { data, error } = await supabase.rpc("save_attempt_question_score", {
         _aq_id: a.id,
-        _faculty_score: (a.faculty_score ?? null) as number,
+        _faculty_score: a.faculty_score as unknown as number,
         _faculty_remark: (a.faculty_remark ?? "") as string,
       });
       if (error) throw error;
