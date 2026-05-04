@@ -28,6 +28,7 @@ interface ResultRow {
   auto_submitted: boolean;
   auto_submit_reason: string | null;
   results_published: boolean;
+  faculty_remark: string | null;
 }
 
 function ResultsPage() {
