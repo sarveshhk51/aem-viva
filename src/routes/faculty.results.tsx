@@ -504,6 +504,21 @@ function ResultsPage() {
 
                     {openStudent === a.id && (
                       <div className="px-6 py-5 border-t border-border bg-surface/50 space-y-3">
+                        <div className="rounded-2xl bg-background border border-border p-4">
+                          <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
+                            <span>Overall remark <span className="text-destructive">*</span> (required to publish)</span>
+                            <span className="text-[10px]">
+                              {a.remarkSaving ? "Saving…" : a.remarkSaved ? "✓ Saved" : a.faculty_remark ? "Saved" : "Not set"}
+                            </span>
+                          </label>
+                          <textarea
+                            value={a.remarkDraft}
+                            onChange={(e) => queueRemarkSave(a.id, e.target.value)}
+                            placeholder="Summary remark for this student (e.g. strong on theory, weak on examples)"
+                            rows={2}
+                            className="mt-2 w-full px-3 py-2 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-ring focus:ring-4 focus:ring-ring/10"
+                          />
+                        </div>
                         {loadingAnswers ? (
                           <div className="text-sm text-muted-foreground">Loading answers…</div>
                         ) : answers.length === 0 ? (
@@ -513,6 +528,7 @@ function ResultsPage() {
                             <AnswerCard
                               key={ans.id}
                               answer={ans}
+                              saving={savingMap[ans.id]}
                               onChange={(patch) => updateAnswer(ans.id, patch)}
                               onSave={() => saveOverride(ans)}
                             />
