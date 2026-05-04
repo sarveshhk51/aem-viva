@@ -42,7 +42,7 @@ function ResultsPage() {
     const { data: attempts } = await supabase
       .from("attempts")
       .select(
-        "id,test_id,score_pct,status,submitted_at,total_questions,correct_count,auto_submitted,auto_submit_reason",
+        "id,test_id,score_pct,status,submitted_at,total_questions,correct_count,auto_submitted,auto_submit_reason,faculty_remark",
       )
       .eq("student_id", user.id)
       .order("submitted_at", { ascending: false, nullsFirst: false });
@@ -78,6 +78,7 @@ function ResultsPage() {
           auto_submitted: a.auto_submitted,
           auto_submit_reason: a.auto_submit_reason,
           results_published: published,
+          faculty_remark: published ? a.faculty_remark ?? null : null,
         };
       }),
     );
