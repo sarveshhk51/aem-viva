@@ -346,7 +346,14 @@ export const analyzeSnapshotFn = createServerFn({ method: "POST" })
       await supabaseAdmin.from("violations").insert({
         attempt_id: data.attemptId,
         type: "other",
-        details: { source: "vision", verdict: analysis.verdict, notes: analysis.notes },
+        details: { 
+          source: "vision", 
+          verdict: analysis.verdict, 
+          notes: analysis.notes, 
+          persons: analysis.persons, 
+          phones: analysis.phones,
+          cheating_type: analysis.verdict === "phone" ? "phone" : analysis.verdict === "multiple_faces" ? "multiple_persons" : "other"
+        },
       });
     }
 

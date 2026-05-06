@@ -18,6 +18,7 @@ import {
   DEFAULT_PROCTOR_CONFIG,
   type ProctorConfig,
 } from "@/lib/proctor-config";
+import { activateLockdown } from "@/lib/exam-lockdown";
 
 export const Route = createFileRoute("/student/tests")({
   component: TestPage,
@@ -134,6 +135,13 @@ function TestPage() {
   const [permState, setPermState] = useState<"idle" | "checking" | "granted" | "denied">("idle");
   const [permError, setPermError] = useState<string | null>(null);
 
+  // Security checks state
+  const [checks, setChecks] = useState({
+    fullscreen: false,
+    camera: false,
+    mic: false,
+  });
+
   // Attempt state
   const [starting, setStarting] = useState(false);
   const [attempt, setAttempt] = useState<ActiveAttempt | null>(null);
@@ -144,6 +152,15 @@ function TestPage() {
   const [submitting, setSubmitting] = useState(false);
   const [paused, setPaused] = useState(false);
   const [locked, setLocked] = useState(false);
+
+  // Monitor fullscreen for security checks
+  useEffect(() => {
+    const onFsChange = () => {
+      setChecks((prev) => ({ ...prev, fullscreen: !!document.fullscreenElement }));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
 
   // Voice state — appends to current question's answer
   const [listening, setListening] = useState(false);
@@ -196,17 +213,33 @@ function TestPage() {
       .eq("status", "published")
       .order("created_at", { ascending: false });
 
+    // Fetch existing attempts for these tests by this student
+    const testIds = (t ?? []).map((test) => test.id);
+    const { data: atts } = await supabase
+      .from("attempts")
+      .select("test_id,status")
+      .eq("student_id", user.id)
+      .in("test_id", testIds);
+
+    const submittedTestIds = new Set(
+      (atts ?? [])
+        .filter((a) => a.status === "submitted" || a.status === "locked")
+        .map((a) => a.test_id),
+    );
+
     setTests(
-      (t ?? []).map((row) => ({
-        id: row.id,
-        classroom_id: row.classroom_id,
-        classroom_name: nameMap.get(row.classroom_id) ?? "Classroom",
-        title: row.title,
-        description: row.description,
-        duration_minutes: row.duration_minutes,
-        questions_per_student: row.questions_per_student,
-        pool_size: (row.pool_question_ids ?? []).length,
-      })),
+      (t ?? [])
+        .filter((row) => !submittedTestIds.has(row.id))
+        .map((row) => ({
+          id: row.id,
+          classroom_id: row.classroom_id,
+          classroom_name: nameMap.get(row.classroom_id) ?? "Classroom",
+          title: row.title,
+          description: row.description,
+          duration_minutes: row.duration_minutes,
+          questions_per_student: row.questions_per_student,
+          pool_size: (row.pool_question_ids ?? []).length,
+        })),
     );
     setLoading(false);
   }, [user]);
@@ -448,6 +481,55 @@ function TestPage() {
     };
   }, [attempt, submitted, locked]);
 
+  // ----- Exam Lockdown (right-click, copy/paste, keyboard shortcuts) -----
+  useEffect(() => {
+    if (!attempt || submitted || locked) return;
+    const cleanup = activateLockdown(() => {
+      // Dev tools detection — log as violation
+      const a = attemptRef.current;
+      if (a && !submittedRef.current) {
+        void supabase
+          .from("violations")
+          .insert({ attempt_id: a.id, type: "other", details: { source: "devtools_heuristic", at: Date.now() } });
+        toast.warning("Developer tools detected — this has been logged.");
+      }
+    });
+    return cleanup;
+  }, [attempt, submitted, locked]);
+
+  // ----- Camera Stream Health Monitor -----
+  const cameraViolationCountRef = useRef(0);
+  const CAMERA_VIOLATION_LIMIT = 3;
+  useEffect(() => {
+    if (!attempt || submitted || locked) return;
+    const itv = setInterval(() => {
+      const stream = streamRef.current;
+      if (!stream) return;
+      const videoTracks = stream.getVideoTracks();
+      const allDead = videoTracks.length === 0 || videoTracks.every((t) => t.readyState === "ended" || t.muted);
+      if (allDead) {
+        cameraViolationCountRef.current += 1;
+        const n = cameraViolationCountRef.current;
+        const a = attemptRef.current;
+        if (a && !submittedRef.current) {
+          void supabase
+            .from("violations")
+            .insert({ attempt_id: a.id, type: "other", details: { source: "camera_off", count: n, at: Date.now() } });
+          if (n >= CAMERA_VIOLATION_LIMIT) {
+            toast.error("Camera disabled repeatedly — auto-submitting.");
+            void supabase.rpc("force_zero_attempt", { _attempt_id: a.id, _reason: "camera_off" });
+            submittedRef.current = true;
+            setLocked(true);
+            setSubmitted(true);
+          } else {
+            toast.warning(`Camera appears off (${n}/${CAMERA_VIOLATION_LIMIT}). Please re-enable your camera.`);
+          }
+        }
+      }
+    }, 2000);
+    return () => clearInterval(itv);
+  }, [attempt, submitted, locked]);
+
   // ----- Realtime: faculty resume / lock -----
   useEffect(() => {
     if (!attempt) return;
@@ -534,9 +616,9 @@ function TestPage() {
           void proctor.start();
         }
 
-        // Faculty live-view snapshots: every ~3 seconds.
-        snapTimer = setInterval(() => void captureAndUpload(), 3000);
-        setTimeout(() => void captureAndUpload(), 1500);
+        // Faculty live-view snapshots: every 2 seconds.
+        snapTimer = setInterval(() => void captureAndUpload(), 2000);
+        setTimeout(() => void captureAndUpload(), 500);
       } catch (err) {
         const e = err as DOMException;
         const msg =
@@ -557,7 +639,7 @@ function TestPage() {
       streamRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt, submitted, locked]);
+  }, [attempt?.id, submitted, locked]);
 
   const captureAndUpload = async () => {
     const a = attemptRef.current;
@@ -589,10 +671,28 @@ function TestPage() {
     if (!uploaded) return;
 
     // 2) Insert DB row so faculty's realtime subscription fires.
-    await supabase.from("attempt_snapshots").insert({
+    const { data: snapRow } = await supabase.from("attempt_snapshots").insert({
       attempt_id: a.id,
       storage_path: path,
-    });
+    }).select().single();
+
+    if (snapRow) {
+      // 3) Broadcast to proctoring channel for even faster UI updates
+      const { data: signed } = await supabase.storage
+        .from("viva-snapshots").createSignedUrl(path, 60);
+      
+      if (signed?.signedUrl) {
+        await supabase.channel("proctoring").send({
+          type: "broadcast",
+          event: "snapshot",
+          payload: { 
+            attempt_id: a.id, 
+            url: signed.signedUrl,
+            at: new Date().toISOString()
+          },
+        });
+      }
+    }
 
     // 3) Best-effort vision verdict (separate, may fail silently).
     try {
@@ -757,10 +857,16 @@ function TestPage() {
         return;
       }
 
+      const { error: upErr } = await supabase.from("attempts").update({
+        status: "in_progress",
+        started_at: new Date().toISOString(),
+      }).eq("id", attemptId);
+      if (upErr) throw upErr;
+
       setAttempt({
         id: attemptRow.id,
         test_id: attemptRow.test_id,
-        status: attemptRow.status as ActiveAttempt["status"],
+        status: "in_progress",
         ends_at: attemptRow.ends_at,
         duration_minutes: test.duration_minutes,
         title: test.title,
@@ -801,6 +907,7 @@ function TestPage() {
       const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       probe.getTracks().forEach((t) => t.stop());
       setPermState("granted");
+      setChecks((prev) => ({ ...prev, camera: true, mic: true }));
       return true;
     } catch (err) {
       const e = err as DOMException;
@@ -810,17 +917,55 @@ function TestPage() {
           : "Could not access camera or microphone. Please check device permissions.";
       setPermState("denied");
       setPermError(msg);
+      setChecks((prev) => ({ ...prev, camera: false, mic: false }));
       return false;
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch (err) { console.error(err); }
+    } else {
+      try { await document.documentElement.requestFullscreen(); } catch (err) { console.error(err); }
     }
   };
 
   const beginPreTest = async () => {
     if (!queueTest || !approvedAttemptId) return;
+
     const ok = await requestPermissions();
     if (!ok) return;
-    setCountdownSec(30);
-    setCountdownActive(true);
+
+    // Only start timer if all checks are already green (unlikely on first click)
+    // or if they become green via interaction.
+    if (checks.fullscreen && checks.camera && checks.mic) {
+      setCountdownSec(30);
+      setCountdownActive(true);
+    }
   };
+
+  // Automatically start or resume timer when all checks become green
+  useEffect(() => {
+    if (approvedAttemptId && !countdownActive && checks.fullscreen && checks.camera && checks.mic) {
+      // Only set to 30 if it hasn't started yet
+      if (countdownSec === 0 || countdownSec === 30) {
+        setCountdownSec(30);
+      }
+      setCountdownActive(true);
+    }
+  }, [checks, approvedAttemptId, countdownActive, countdownSec]);
+
+  // Security enforcement during 30s countdown
+  useEffect(() => {
+    if (submitted || locked) {
+      setCountdownActive(false);
+      return;
+    }
+    if (countdownActive && !checks.fullscreen) {
+      setCountdownActive(false);
+      toast.warning("Test paused: Please re-enter fullscreen to continue the countdown.");
+    }
+  }, [checks.fullscreen, countdownActive, submitted, locked]);
 
   useEffect(() => {
     if (!countdownActive) return;
@@ -1091,20 +1236,47 @@ function TestPage() {
           </div>
 
           {isApproved && (
-            <div className="mt-8 space-y-3">
-              <button
-                onClick={() => void beginPreTest()}
-                disabled={permState === "checking" || starting}
-                className="w-full text-sm font-semibold px-5 py-3 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                {permState === "checking" ? "Checking permissions…" : "Start Test"}
-              </button>
+            <div className="mt-8 space-y-6">
+              <div className="space-y-3 text-left max-w-sm mx-auto">
+                <SecurityCheckbox
+                  label="Camera Permission"
+                  checked={checks.camera}
+                  onAction={requestPermissions}
+                  actionLabel="Grant"
+                  showAction={!checks.camera}
+                />
+                <SecurityCheckbox
+                  label="Microphone Permission"
+                  checked={checks.mic}
+                  onAction={requestPermissions}
+                  actionLabel="Grant"
+                  showAction={!checks.mic}
+                />
+                <SecurityCheckbox
+                  label="Fullscreen Mode"
+                  checked={checks.fullscreen}
+                  onAction={toggleFullscreen}
+                  actionLabel={checks.fullscreen ? "Exit" : "Go Fullscreen"}
+                  showAction={!checks.fullscreen}
+                />
+              </div>
+
+              {!countdownActive && (
+                <button
+                  onClick={() => void beginPreTest()}
+                  disabled={permState === "checking" || starting || !checks.camera || !checks.mic || !checks.fullscreen}
+                  className="w-full text-sm font-semibold px-5 py-3 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {permState === "checking" ? "Checking permissions…" : "Start Test"}
+                </button>
+              )}
+
               {permState === "denied" && permError && (
                 <div className="rounded-xl border border-destructive/40 bg-destructive/10 text-destructive px-4 py-3 text-xs text-left">
                   <div className="font-semibold mb-1">Permission required</div>
                   <p>{permError}</p>
                   <button
-                    onClick={() => void beginPreTest()}
+                    onClick={() => void requestPermissions()}
                     className="mt-2 text-xs font-semibold underline"
                   >
                     Retry permission
@@ -1184,11 +1356,6 @@ function TestPage() {
 
   // Submitted summary
   if (submitted) {
-    const summary = submittedSummary;
-    const totalAwarded =
-      summary?.questions.reduce((sum, q) => sum + (q.marks_awarded ?? 0), 0) ?? 0;
-    const totalPossible =
-      summary?.questions.reduce((sum, q) => sum + q.max_marks, 0) ?? 0;
     return (
       <div className="max-w-3xl mx-auto py-8">
         <div className="text-center mb-8">
@@ -1212,52 +1379,25 @@ function TestPage() {
             Test submitted successfully
           </h2>
           <p className="mt-2 text-muted-foreground">
-            Your answers have been evaluated. Faculty will review and publish results.
+            Your answers have been recorded and are being evaluated. Results will be available once your faculty reviews and publishes them.
           </p>
-          <div className="mt-8 grid sm:grid-cols-2 gap-3 max-w-md mx-auto">
-            <div className="rounded-2xl bg-background border border-border p-6">
-              <div className="text-xs text-muted-foreground">AI score</div>
-              <div className="font-display text-4xl font-semibold tracking-tight text-gradient mt-1">
-                {summary?.score !== null && summary?.score !== undefined
-                  ? `${Math.round(summary.score)}%`
-                  : "—"}
+          <div className="mt-8 max-w-md mx-auto">
+            <div className="rounded-2xl bg-background border border-border p-8">
+              <div className="mx-auto h-12 w-12 rounded-full bg-warning/15 text-warning-foreground flex items-center justify-center mb-4">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                  <path d="M12 6v6l4 2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
+                </svg>
               </div>
-            </div>
-            <div className="rounded-2xl bg-background border border-border p-6">
-              <div className="text-xs text-muted-foreground">Marks awarded</div>
-              <div className="font-display text-4xl font-semibold tracking-tight mt-1">
-                {totalAwarded.toFixed(1)}
-                <span className="text-base text-muted-foreground"> / {totalPossible}</span>
+              <div className="text-xs uppercase tracking-widest text-muted-foreground mb-1">Status</div>
+              <div className="font-display text-xl font-semibold tracking-tight">
+                Pending Faculty Review
               </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Your faculty will review the AI evaluation and publish the final marks. Check back later.
+              </p>
             </div>
           </div>
-        </div>
-        <div className="space-y-3">
-          {summary?.questions.map((q, i) => (
-            <div key={i} className="rounded-2xl bg-background border border-border p-5">
-              <div className="flex items-center justify-between gap-3 mb-2">
-                <div className="text-xs text-muted-foreground">Question {i + 1}</div>
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
-                    AI {q.ai_score !== null ? `${Math.round(q.ai_score)}%` : "—"}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-foreground text-primary-foreground font-medium">
-                    {q.marks_awarded !== null ? q.marks_awarded.toFixed(1) : "0"} /{" "}
-                    {q.max_marks}
-                  </span>
-                </div>
-              </div>
-              <p className="text-sm font-medium">{q.prompt}</p>
-              {q.answer && (
-                <p className="mt-3 text-sm text-muted-foreground italic whitespace-pre-wrap">
-                  "{q.answer}"
-                </p>
-              )}
-              {q.ai_feedback && (
-                <p className="mt-2 text-xs text-muted-foreground">{q.ai_feedback}</p>
-              )}
-            </div>
-          ))}
         </div>
         <button
           onClick={() => {
@@ -1614,5 +1754,81 @@ function Legend({ tone, label }: { tone: string; label: string }) {
       <span className={`h-3 w-3 rounded-full border ${tone}`} />
       <span>{label}</span>
     </div>
+  );
+}
+
+function SecurityCheckbox({
+  label,
+  checked,
+  onAction,
+  actionLabel,
+  showAction,
+}: {
+  label: string;
+  checked: boolean;
+  onAction: () => void;
+  actionLabel: string;
+  showAction: boolean;
+}) {
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, x: -10 }}
+      animate={{ opacity: 1, x: 0 }}
+      className={`flex items-center justify-between gap-4 p-4 rounded-2xl border transition-all duration-300 ${
+        checked
+          ? "border-success/30 bg-success/5 shadow-sm"
+          : "border-border bg-background hover:border-foreground/20 shadow-soft"
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        <div
+          className={`h-6 w-6 rounded-full border-2 flex items-center justify-center transition-all duration-500 ${
+            checked
+              ? "bg-success border-success text-success-foreground scale-110 shadow-lg shadow-success/20"
+              : "border-muted-foreground/30 bg-background"
+          }`}
+        >
+          {checked ? (
+            <motion.svg
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+            >
+              <path
+                d="M5 12l5 5L20 7"
+                stroke="currentColor"
+                strokeWidth="4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </motion.svg>
+          ) : (
+            <div className="h-1.5 w-1.5 rounded-full bg-muted-foreground/20" />
+          )}
+        </div>
+        <span
+          className={`text-sm font-semibold transition-colors ${
+            checked ? "text-foreground" : "text-muted-foreground"
+          }`}
+        >
+          {label}
+        </span>
+      </div>
+      {showAction && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onAction();
+          }}
+          className="text-[11px] font-bold uppercase tracking-widest px-4 py-2 rounded-xl bg-foreground text-primary-foreground hover:scale-105 active:scale-95 transition-transform"
+        >
+          {actionLabel}
+        </button>
+      )}
+    </motion.div>
   );
 }

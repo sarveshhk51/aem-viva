@@ -372,80 +372,69 @@ export type SnapshotVerdict =
   | "ok"
   | "no_face"
   | "multiple_faces"
+  | "phone"
   | "looking_away"
   | "other";
 
 export interface SnapshotAnalysis {
   verdict: SnapshotVerdict;
   notes: string;
+  persons?: number;
+  phones?: number;
 }
-
-const VISION_SYSTEM = `You are an exam proctor analyzing a webcam snapshot from a student taking a viva exam.
-Decide ONE verdict:
-- "ok": exactly one person, looking at the screen
-- "no_face": no clearly visible face
-- "multiple_faces": more than one person visible
-- "looking_away": person is clearly looking off-screen for an extended pose (not just a glance)
-- "other": image is unusable (too dark, blocked, etc.)
-Return ONLY via the provided tool call.`;
 
 export async function analyzeSnapshot(args: {
   imageDataUrl: string; // "data:image/jpeg;base64,..."
 }): Promise<SnapshotAnalysis> {
-  const apiKey = process.env.LOVABLE_API_KEY;
-  if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
+  try {
+    // 1. Convert Data URL to Buffer
+    const base64Data = args.imageDataUrl.split(",")[1];
+    if (!base64Data) throw new Error("Invalid image data");
+    const buffer = Buffer.from(base64Data, "base64");
 
-  const body = {
-    model: "google/gemini-3-flash-preview",
-    messages: [
-      { role: "system", content: VISION_SYSTEM },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "Analyze this snapshot." },
-          { type: "image_url", image_url: { url: args.imageDataUrl } },
-        ],
-      },
-    ],
-    tools: [
-      {
-        type: "function",
-        function: {
-          name: "emit_verdict",
-          description: "Return the proctoring verdict.",
-          parameters: {
-            type: "object",
-            properties: {
-              verdict: {
-                type: "string",
-                enum: ["ok", "no_face", "multiple_faces", "looking_away", "other"],
-              },
-              notes: { type: "string" },
-            },
-            required: ["verdict", "notes"],
-          },
-        },
-      },
-    ],
-    tool_choice: { type: "function", function: { name: "emit_verdict" } },
-  };
+    // 2. Call local Python Proctoring Service
+    const formData = new FormData();
+    const blob = new Blob([buffer], { type: "image/jpeg" });
+    formData.append("file", blob, "snapshot.jpg");
 
-  const res = await fetch(GATEWAY_URL, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    return { verdict: "other", notes: `Vision error ${res.status}` };
+    const res = await fetch("http://localhost:8000/detect", {
+      method: "POST",
+      body: formData,
+    });
+
+    if (!res.ok) {
+      throw new Error(`Proctoring service error: ${res.status}`);
+    }
+
+    const data = (await res.json()) as {
+      persons: number;
+      phones: number;
+      violation: boolean;
+      type: string | null;
+    };
+
+    let verdict: SnapshotVerdict = "ok";
+    let notes = `Detected ${data.persons} persons and ${data.phones} phones.`;
+
+    if (data.type === "phone") {
+      verdict = "phone";
+    } else if (data.type === "multiple_persons") {
+      verdict = "multiple_faces";
+    } else if (data.type === "no_face") {
+      verdict = "no_face";
+    }
+
+    return {
+      verdict,
+      notes,
+      persons: data.persons,
+      phones: data.phones,
+    };
+  } catch (e) {
+    console.error("[analyzeSnapshot] failed", e);
+    return {
+      verdict: "other",
+      notes: e instanceof Error ? e.message : "Internal error",
+    };
   }
-  const json = await res.json();
-  const tool = json.choices?.[0]?.message?.tool_calls?.[0];
-  if (!tool?.function?.arguments) {
-    return { verdict: "other", notes: "No verdict returned." };
-  }
-  const parsed = JSON.parse(tool.function.arguments) as SnapshotAnalysis;
-  return {
-    verdict: parsed.verdict ?? "other",
-    notes: parsed.notes ?? "",
-  };
 }

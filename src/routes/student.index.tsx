@@ -82,19 +82,36 @@ function DashboardPage() {
       .in("classroom_id", ids)
       .eq("status", "published")
       .order("created_at", { ascending: false });
+
+    // Fetch existing attempts for these tests by this student
+    const testIds = (t ?? []).map((test) => test.id);
+    const { data: atts } = await supabase
+      .from("attempts")
+      .select("test_id,status")
+      .eq("student_id", user.id)
+      .in("test_id", testIds);
+
+    const submittedTestIds = new Set(
+      (atts ?? [])
+        .filter((a) => a.status === "submitted" || a.status === "locked")
+        .map((a) => a.test_id)
+    );
+
     setExams(
-      (t ?? []).map((row) => ({
-        id: row.id,
-        classroom_id: row.classroom_id,
-        classroom_name: nameMap.get(row.classroom_id) ?? "Classroom",
-        title: row.title,
-        description: row.description,
-        duration_minutes: row.duration_minutes,
-        questions_per_student: row.questions_per_student,
-        pool_size: (row.pool_question_ids ?? []).length,
-        starts_at: row.starts_at,
-        ends_at: row.ends_at,
-      }))
+      (t ?? [])
+        .filter((row) => !submittedTestIds.has(row.id))
+        .map((row) => ({
+          id: row.id,
+          classroom_id: row.classroom_id,
+          classroom_name: nameMap.get(row.classroom_id) ?? "Classroom",
+          title: row.title,
+          description: row.description,
+          duration_minutes: row.duration_minutes,
+          questions_per_student: row.questions_per_student,
+          pool_size: (row.pool_question_ids ?? []).length,
+          starts_at: row.starts_at,
+          ends_at: row.ends_at,
+        }))
     );
     setLoading(false);
   }, [user]);
