@@ -411,10 +411,10 @@ function LivePage() {
     const broadcastCh = supabase
       .channel("proctoring")
       .on("broadcast", { event: "snapshot" }, (payload) => {
-        const { attempt_id, url, at } = payload.payload;
+        const { attempt_id, url, at, anomaly } = payload.payload;
         setCards((cur) => cur.map((c) =>
           c.attempt_id === attempt_id
-            ? { ...c, latest_snapshot_url: url, latest_event_at: at }
+            ? { ...c, latest_snapshot_url: url, latest_event_at: at, latest_anomaly: anomaly ?? c.latest_anomaly }
             : c
         ));
       })
