@@ -616,9 +616,9 @@ function TestPage() {
           void proctor.start();
         }
 
-        // Faculty live-view snapshots: every 2 seconds.
-        snapTimer = setInterval(() => void captureAndUpload(), 2000);
-        setTimeout(() => void captureAndUpload(), 500);
+        // Faculty live-view snapshots: every 1.2s for low-latency monitoring.
+        snapTimer = setInterval(() => void captureAndUpload(), 1200);
+        setTimeout(() => void captureAndUpload(), 300);
       } catch (err) {
         const e = err as DOMException;
         const msg =
