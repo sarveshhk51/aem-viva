@@ -172,6 +172,7 @@ function TestPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const proctorRef = useRef<Proctor | null>(null);
+  const snapshotBufferRef = useRef<Array<{ path: string; blob: Blob; anomaly?: string; attemptId: string }>>([]);
 
   // Proctor visible state
   const [phoneStrikes, setPhoneStrikes] = useState(0);
