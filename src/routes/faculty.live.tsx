@@ -163,6 +163,7 @@ function LivePage() {
           multi_strikes: a.multi_person_strikes,
           latest_snapshot_url: url,
           latest_event_at: snap?.created_at ?? null,
+          latest_anomaly: null,
         };
       }),
     );
