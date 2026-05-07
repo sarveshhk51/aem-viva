@@ -596,6 +596,8 @@ function TestPage() {
             onEvent: (e: ProctorEvent) => {
               if (e.kind === "phone") setPhoneStrikes(e.count);
               else setMultiStrikes(e.count);
+              // Anomaly-triggered immediate snapshot for faculty awareness
+              void captureAndUpload(e.kind);
               if (!e.autoSubmit) {
                 setProctorAlert(
                   e.kind === "phone"
