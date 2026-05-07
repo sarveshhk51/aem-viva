@@ -59,6 +59,7 @@ interface ActiveCard {
   multi_strikes: number;
   latest_snapshot_url: string | null;
   latest_event_at: string | null;
+  latest_anomaly: string | null;
 }
 
 interface TimelineEvent {
@@ -162,6 +163,7 @@ function LivePage() {
           multi_strikes: a.multi_person_strikes,
           latest_snapshot_url: url,
           latest_event_at: snap?.created_at ?? null,
+          latest_anomaly: null,
         };
       }),
     );
@@ -409,10 +411,10 @@ function LivePage() {
     const broadcastCh = supabase
       .channel("proctoring")
       .on("broadcast", { event: "snapshot" }, (payload) => {
-        const { attempt_id, url, at } = payload.payload;
+        const { attempt_id, url, at, anomaly } = payload.payload;
         setCards((cur) => cur.map((c) =>
           c.attempt_id === attempt_id
-            ? { ...c, latest_snapshot_url: url, latest_event_at: at }
+            ? { ...c, latest_snapshot_url: url, latest_event_at: at, latest_anomaly: anomaly ?? c.latest_anomaly }
             : c
         ));
       })
@@ -437,6 +439,17 @@ function LivePage() {
     return { phone, multi, total: events.length };
   }, [events]);
 
+  // Flagged-first ordering for the live feed grid
+  const sortedCards = useMemo(() => {
+    const score = (c: ActiveCard) =>
+      (c.phone_strikes > 0 ? 1000 : 0) +
+      (c.multi_strikes > 0 ? 500 : 0) +
+      (c.latest_anomaly ? 200 : 0) +
+      c.phone_strikes * 10 +
+      c.multi_strikes * 5;
+    return [...cards].sort((a, b) => score(b) - score(a));
+  }, [cards]);
+
   return (
     <div className="space-y-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -452,6 +465,107 @@ function LivePage() {
           </div>
         </div>
       </header>
+
+      {/* PRIORITY: Live proctoring feeds — pinned to the top */}
+      <div className="rounded-3xl border-2 border-destructive/30 bg-gradient-to-br from-destructive/5 via-background to-warning/5 p-6 shadow-elevated">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="font-display text-xl font-semibold flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
+              Live proctoring feeds
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Flagged students appear first · sub-second snapshot updates
+            </p>
+          </div>
+          {sortedCards.length > 0 && (
+            <span className="px-2.5 py-1 rounded-full bg-destructive/10 text-destructive text-xs font-bold uppercase tracking-wider">
+              {sortedCards.length} active
+            </span>
+          )}
+        </div>
+        {loading ? (
+          <div className="rounded-2xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">Loading…</div>
+        ) : sortedCards.length === 0 ? (
+          <div className="rounded-2xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
+            No active feeds.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <AnimatePresence initial={false}>
+              {sortedCards.map((c) => {
+                const active = selectedAttempt === c.attempt_id;
+                const flagged = c.phone_strikes > 0 || c.multi_strikes > 0 || !!c.latest_anomaly;
+                return (
+                  <motion.button
+                    key={c.attempt_id}
+                    layout
+                    initial={{ opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    onClick={() => setSelectedAttempt(active ? null : c.attempt_id)}
+                    className={`text-left rounded-2xl overflow-hidden border-2 transition-all ${
+                      flagged
+                        ? "border-destructive ring-4 ring-destructive/20 shadow-lg shadow-destructive/10"
+                        : active
+                        ? "border-primary ring-4 ring-primary/15"
+                        : "border-border"
+                    } bg-background card-lift shadow-soft group`}
+                  >
+                    <div className="aspect-video bg-black relative">
+                      {c.latest_snapshot_url ? (
+                        <img src={c.latest_snapshot_url} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">Awaiting frame…</div>
+                      )}
+                      <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-medium flex items-center gap-1">
+                        <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" /> LIVE
+                      </div>
+                      {flagged && (
+                        <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-destructive text-destructive-foreground text-[10px] font-mono font-bold animate-pulse">
+                          {c.latest_anomaly ? c.latest_anomaly.toUpperCase() : `P${c.phone_strikes} M${c.multi_strikes}`}
+                        </div>
+                      )}
+                      {c.latest_event_at && (
+                        <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[9px] font-mono">
+                          {timeAgo(c.latest_event_at)}
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold truncate">{c.student_name}</div>
+                          <div className="text-[10px] text-muted-foreground truncate">{c.test_title}</div>
+                        </div>
+                        <div className="flex gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button
+                            onClick={(e) => { e.stopPropagation(); handleEmergency(c.attempt_id, "pause"); }}
+                            title="Pause Viva"
+                            className="p-1.5 rounded-lg border border-warning/30 bg-warning/5 text-warning-foreground hover:bg-warning/20 transition-colors"
+                          >
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                              <path d="M10 4h-2v16h2V4zm6 0h-2v16h2V4z" />
+                            </svg>
+                          </button>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); handleEmergency(c.attempt_id, "cancel"); }}
+                            title="Cancel Viva (Lock)"
+                            className="p-1.5 rounded-lg border border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/20 transition-colors"
+                          >
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                              <path d="M18 6L6 18M6 6l12 12" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.button>
+                );
+              })}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
 
       <div className="grid lg:grid-cols-[1fr_400px] gap-8">
         <div className="space-y-8">
@@ -506,76 +620,6 @@ function LivePage() {
               onReview={(id, approve) => void handleReview(id, approve)}
               onEmergency={(attemptId, action) => void handleEmergency(attemptId, action)}
             />
-          </div>
-
-          {/* Live grid (Moved below queue) */}
-          <div className="space-y-4">
-            <h2 className="font-display text-xl font-semibold">Live feeds</h2>
-            {loading ? (
-              <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">Loading…</div>
-            ) : cards.length === 0 ? (
-              <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
-                No active feeds.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {cards.map((c) => {
-                  const active = selectedAttempt === c.attempt_id;
-                  return (
-                    <motion.button
-                      key={c.attempt_id}
-                      layout
-                      onClick={() => setSelectedAttempt(active ? null : c.attempt_id)}
-                      className={`text-left rounded-2xl overflow-hidden border ${active ? "border-primary ring-4 ring-primary/15" : "border-border"} bg-background card-lift shadow-soft group`}
-                    >
-                      <div className="aspect-video bg-black relative">
-                        {c.latest_snapshot_url ? (
-                          <img src={c.latest_snapshot_url} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">Awaiting frame…</div>
-                        )}
-                        <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-medium flex items-center gap-1">
-                          <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" /> LIVE
-                        </div>
-                        {(c.phone_strikes > 0 || c.multi_strikes > 0) && (
-                          <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-destructive text-destructive-foreground text-[10px] font-mono font-bold">
-                            Phone {c.phone_strikes} · Multi {c.multi_strikes}
-                          </div>
-                        )}
-                      </div>
-                      <div className="p-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold truncate">{c.student_name}</div>
-                            <div className="text-[10px] text-muted-foreground truncate">{c.test_title}</div>
-                          </div>
-                          <div className="flex gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleEmergency(c.attempt_id, "pause"); }}
-                              title="Pause Viva"
-                              className="p-1.5 rounded-lg border border-warning/30 bg-warning/5 text-warning-foreground hover:bg-warning/20 transition-colors"
-                            >
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                                <path d="M10 4h-2v16h2V4zm6 0h-2v16h2V4z" />
-                              </svg>
-                            </button>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleEmergency(c.attempt_id, "cancel"); }}
-                              title="Cancel Viva (Lock)"
-                              className="p-1.5 rounded-lg border border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/20 transition-colors"
-                            >
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                                <path d="M18 6L6 18M6 6l12 12" />
-                              </svg>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </motion.button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
 

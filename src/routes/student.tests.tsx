@@ -172,6 +172,7 @@ function TestPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const proctorRef = useRef<Proctor | null>(null);
+  const snapshotBufferRef = useRef<Array<{ path: string; blob: Blob; anomaly?: string; attemptId: string }>>([]);
 
   // Proctor visible state
   const [phoneStrikes, setPhoneStrikes] = useState(0);
@@ -596,6 +597,8 @@ function TestPage() {
             onEvent: (e: ProctorEvent) => {
               if (e.kind === "phone") setPhoneStrikes(e.count);
               else setMultiStrikes(e.count);
+              // Anomaly-triggered immediate snapshot for faculty awareness
+              void captureAndUpload(e.kind);
               if (!e.autoSubmit) {
                 setProctorAlert(
                   e.kind === "phone"
@@ -616,9 +619,9 @@ function TestPage() {
           void proctor.start();
         }
 
-        // Faculty live-view snapshots: every 2 seconds.
-        snapTimer = setInterval(() => void captureAndUpload(), 2000);
-        setTimeout(() => void captureAndUpload(), 500);
+        // Faculty live-view snapshots: every 1.2s for low-latency monitoring.
+        snapTimer = setInterval(() => void captureAndUpload(), 1200);
+        setTimeout(() => void captureAndUpload(), 300);
       } catch (err) {
         const e = err as DOMException;
         const msg =
@@ -630,9 +633,14 @@ function TestPage() {
       }
     })();
 
+    // Drain buffered snapshots when connectivity returns
+    const onOnline = () => void drainSnapshotBuffer();
+    window.addEventListener("online", onOnline);
+
     return () => {
       cancelled = true;
       if (snapTimer) clearInterval(snapTimer);
+      window.removeEventListener("online", onOnline);
       proctorRef.current?.stop();
       proctorRef.current = null;
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -641,7 +649,27 @@ function TestPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt?.id, submitted, locked]);
 
-  const captureAndUpload = async () => {
+  const drainSnapshotBuffer = async () => {
+    const queue = snapshotBufferRef.current;
+    if (queue.length === 0) return;
+    const items = queue.splice(0, queue.length);
+    for (const item of items) {
+      const { error } = await supabase.storage
+        .from("viva-snapshots")
+        .upload(item.path, item.blob, { contentType: "image/jpeg", upsert: false });
+      if (error) {
+        snapshotBufferRef.current.push(item);
+        continue;
+      }
+      await supabase.from("attempt_snapshots").insert({
+        attempt_id: item.attemptId,
+        storage_path: item.path,
+        ai_verdict: item.anomaly ?? "buffered",
+      });
+    }
+  };
+
+  const captureAndUpload = async (anomaly?: string) => {
     const a = attemptRef.current;
     if (!a || !user || !videoRef.current || !canvasRef.current) return;
     const v = videoRef.current;
@@ -652,11 +680,13 @@ function TestPage() {
     const ctx = c.getContext("2d");
     if (!ctx) return;
     ctx.drawImage(v, 0, 0, 320, 240);
-    const dataUrl = c.toDataURL("image/jpeg", 0.55);
+    // Higher quality on anomaly frames so faculty can verify
+    const quality = anomaly ? 0.7 : 0.55;
+    const dataUrl = c.toDataURL("image/jpeg", quality);
     const blob = await (await fetch(dataUrl)).blob();
     const path = `${user.id}/${a.id}/${Date.now()}.jpg`;
 
-    // 1) Upload to storage with retry.
+    // 1) Upload to storage with retry + offline buffer fallback.
     let uploaded = false;
     for (let i = 0; i < 3 && !uploaded; i++) {
       const { error: upErr } = await supabase.storage
@@ -668,27 +698,33 @@ function TestPage() {
       }
       await new Promise((r) => setTimeout(r, 400 * Math.pow(2, i)));
     }
-    if (!uploaded) return;
+    if (!uploaded) {
+      // Buffer locally; flushed by drainSnapshotBuffer() when back online
+      snapshotBufferRef.current.push({ path, blob, anomaly, attemptId: a.id });
+      return;
+    }
 
     // 2) Insert DB row so faculty's realtime subscription fires.
     const { data: snapRow } = await supabase.from("attempt_snapshots").insert({
       attempt_id: a.id,
       storage_path: path,
+      ai_verdict: anomaly ?? null,
     }).select().single();
 
     if (snapRow) {
-      // 3) Broadcast to proctoring channel for even faster UI updates
+      // 3) Broadcast to proctoring channel for sub-second UI updates
       const { data: signed } = await supabase.storage
         .from("viva-snapshots").createSignedUrl(path, 60);
-      
+
       if (signed?.signedUrl) {
         await supabase.channel("proctoring").send({
           type: "broadcast",
           event: "snapshot",
-          payload: { 
-            attempt_id: a.id, 
+          payload: {
+            attempt_id: a.id,
             url: signed.signedUrl,
-            at: new Date().toISOString()
+            at: new Date().toISOString(),
+            anomaly: anomaly ?? null,
           },
         });
       }
