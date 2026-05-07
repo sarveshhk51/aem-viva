@@ -439,6 +439,17 @@ function LivePage() {
     return { phone, multi, total: events.length };
   }, [events]);
 
+  // Flagged-first ordering for the live feed grid
+  const sortedCards = useMemo(() => {
+    const score = (c: ActiveCard) =>
+      (c.phone_strikes > 0 ? 1000 : 0) +
+      (c.multi_strikes > 0 ? 500 : 0) +
+      (c.latest_anomaly ? 200 : 0) +
+      c.phone_strikes * 10 +
+      c.multi_strikes * 5;
+    return [...cards].sort((a, b) => score(b) - score(a));
+  }, [cards]);
+
   return (
     <div className="space-y-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
