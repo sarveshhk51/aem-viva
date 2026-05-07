@@ -15,14 +15,17 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as StudentIndexRouteImport } from './routes/student.index'
 import { Route as FacultyIndexRouteImport } from './routes/faculty.index'
 import { Route as StudentTestsRouteImport } from './routes/student.tests'
+import { Route as StudentSecurityRouteImport } from './routes/student.security'
 import { Route as StudentResultsRouteImport } from './routes/student.results'
 import { Route as StudentJoinRouteImport } from './routes/student.join'
 import { Route as LoginStudentRouteImport } from './routes/login.student'
 import { Route as LoginFacultyRouteImport } from './routes/login.faculty'
+import { Route as FacultySecurityRouteImport } from './routes/faculty.security'
 import { Route as FacultyResultsRouteImport } from './routes/faculty.results'
 import { Route as FacultyMonitorRouteImport } from './routes/faculty.monitor'
 import { Route as FacultyLiveRouteImport } from './routes/faculty.live'
 import { Route as FacultyGenerateRouteImport } from './routes/faculty.generate'
+import { Route as ApiV1AdminConfigRouteImport } from './routes/api.v1.admin.config'
 
 const StudentRoute = StudentRouteImport.update({
   id: '/student',
@@ -54,6 +57,11 @@ const StudentTestsRoute = StudentTestsRouteImport.update({
   path: '/tests',
   getParentRoute: () => StudentRoute,
 } as any)
+const StudentSecurityRoute = StudentSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => StudentRoute,
+} as any)
 const StudentResultsRoute = StudentResultsRouteImport.update({
   id: '/results',
   path: '/results',
@@ -73,6 +81,11 @@ const LoginFacultyRoute = LoginFacultyRouteImport.update({
   id: '/login/faculty',
   path: '/login/faculty',
   getParentRoute: () => rootRouteImport,
+} as any)
+const FacultySecurityRoute = FacultySecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => FacultyRoute,
 } as any)
 const FacultyResultsRoute = FacultyResultsRouteImport.update({
   id: '/results',
@@ -94,6 +107,11 @@ const FacultyGenerateRoute = FacultyGenerateRouteImport.update({
   path: '/generate',
   getParentRoute: () => FacultyRoute,
 } as any)
+const ApiV1AdminConfigRoute = ApiV1AdminConfigRouteImport.update({
+  id: '/api/v1/admin/config',
+  path: '/api/v1/admin/config',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -103,13 +121,16 @@ export interface FileRoutesByFullPath {
   '/faculty/live': typeof FacultyLiveRoute
   '/faculty/monitor': typeof FacultyMonitorRoute
   '/faculty/results': typeof FacultyResultsRoute
+  '/faculty/security': typeof FacultySecurityRoute
   '/login/faculty': typeof LoginFacultyRoute
   '/login/student': typeof LoginStudentRoute
   '/student/join': typeof StudentJoinRoute
   '/student/results': typeof StudentResultsRoute
+  '/student/security': typeof StudentSecurityRoute
   '/student/tests': typeof StudentTestsRoute
   '/faculty/': typeof FacultyIndexRoute
   '/student/': typeof StudentIndexRoute
+  '/api/v1/admin/config': typeof ApiV1AdminConfigRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -117,13 +138,16 @@ export interface FileRoutesByTo {
   '/faculty/live': typeof FacultyLiveRoute
   '/faculty/monitor': typeof FacultyMonitorRoute
   '/faculty/results': typeof FacultyResultsRoute
+  '/faculty/security': typeof FacultySecurityRoute
   '/login/faculty': typeof LoginFacultyRoute
   '/login/student': typeof LoginStudentRoute
   '/student/join': typeof StudentJoinRoute
   '/student/results': typeof StudentResultsRoute
+  '/student/security': typeof StudentSecurityRoute
   '/student/tests': typeof StudentTestsRoute
   '/faculty': typeof FacultyIndexRoute
   '/student': typeof StudentIndexRoute
+  '/api/v1/admin/config': typeof ApiV1AdminConfigRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -134,13 +158,16 @@ export interface FileRoutesById {
   '/faculty/live': typeof FacultyLiveRoute
   '/faculty/monitor': typeof FacultyMonitorRoute
   '/faculty/results': typeof FacultyResultsRoute
+  '/faculty/security': typeof FacultySecurityRoute
   '/login/faculty': typeof LoginFacultyRoute
   '/login/student': typeof LoginStudentRoute
   '/student/join': typeof StudentJoinRoute
   '/student/results': typeof StudentResultsRoute
+  '/student/security': typeof StudentSecurityRoute
   '/student/tests': typeof StudentTestsRoute
   '/faculty/': typeof FacultyIndexRoute
   '/student/': typeof StudentIndexRoute
+  '/api/v1/admin/config': typeof ApiV1AdminConfigRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -152,13 +179,16 @@ export interface FileRouteTypes {
     | '/faculty/live'
     | '/faculty/monitor'
     | '/faculty/results'
+    | '/faculty/security'
     | '/login/faculty'
     | '/login/student'
     | '/student/join'
     | '/student/results'
+    | '/student/security'
     | '/student/tests'
     | '/faculty/'
     | '/student/'
+    | '/api/v1/admin/config'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -166,13 +196,16 @@ export interface FileRouteTypes {
     | '/faculty/live'
     | '/faculty/monitor'
     | '/faculty/results'
+    | '/faculty/security'
     | '/login/faculty'
     | '/login/student'
     | '/student/join'
     | '/student/results'
+    | '/student/security'
     | '/student/tests'
     | '/faculty'
     | '/student'
+    | '/api/v1/admin/config'
   id:
     | '__root__'
     | '/'
@@ -182,13 +215,16 @@ export interface FileRouteTypes {
     | '/faculty/live'
     | '/faculty/monitor'
     | '/faculty/results'
+    | '/faculty/security'
     | '/login/faculty'
     | '/login/student'
     | '/student/join'
     | '/student/results'
+    | '/student/security'
     | '/student/tests'
     | '/faculty/'
     | '/student/'
+    | '/api/v1/admin/config'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -197,6 +233,7 @@ export interface RootRouteChildren {
   StudentRoute: typeof StudentRouteWithChildren
   LoginFacultyRoute: typeof LoginFacultyRoute
   LoginStudentRoute: typeof LoginStudentRoute
+  ApiV1AdminConfigRoute: typeof ApiV1AdminConfigRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -243,6 +280,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StudentTestsRouteImport
       parentRoute: typeof StudentRoute
     }
+    '/student/security': {
+      id: '/student/security'
+      path: '/security'
+      fullPath: '/student/security'
+      preLoaderRoute: typeof StudentSecurityRouteImport
+      parentRoute: typeof StudentRoute
+    }
     '/student/results': {
       id: '/student/results'
       path: '/results'
@@ -270,6 +314,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/login/faculty'
       preLoaderRoute: typeof LoginFacultyRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/faculty/security': {
+      id: '/faculty/security'
+      path: '/security'
+      fullPath: '/faculty/security'
+      preLoaderRoute: typeof FacultySecurityRouteImport
+      parentRoute: typeof FacultyRoute
     }
     '/faculty/results': {
       id: '/faculty/results'
@@ -299,6 +350,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FacultyGenerateRouteImport
       parentRoute: typeof FacultyRoute
     }
+    '/api/v1/admin/config': {
+      id: '/api/v1/admin/config'
+      path: '/api/v1/admin/config'
+      fullPath: '/api/v1/admin/config'
+      preLoaderRoute: typeof ApiV1AdminConfigRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -307,6 +365,7 @@ interface FacultyRouteChildren {
   FacultyLiveRoute: typeof FacultyLiveRoute
   FacultyMonitorRoute: typeof FacultyMonitorRoute
   FacultyResultsRoute: typeof FacultyResultsRoute
+  FacultySecurityRoute: typeof FacultySecurityRoute
   FacultyIndexRoute: typeof FacultyIndexRoute
 }
 
@@ -315,6 +374,7 @@ const FacultyRouteChildren: FacultyRouteChildren = {
   FacultyLiveRoute: FacultyLiveRoute,
   FacultyMonitorRoute: FacultyMonitorRoute,
   FacultyResultsRoute: FacultyResultsRoute,
+  FacultySecurityRoute: FacultySecurityRoute,
   FacultyIndexRoute: FacultyIndexRoute,
 }
 
@@ -324,6 +384,7 @@ const FacultyRouteWithChildren =
 interface StudentRouteChildren {
   StudentJoinRoute: typeof StudentJoinRoute
   StudentResultsRoute: typeof StudentResultsRoute
+  StudentSecurityRoute: typeof StudentSecurityRoute
   StudentTestsRoute: typeof StudentTestsRoute
   StudentIndexRoute: typeof StudentIndexRoute
 }
@@ -331,6 +392,7 @@ interface StudentRouteChildren {
 const StudentRouteChildren: StudentRouteChildren = {
   StudentJoinRoute: StudentJoinRoute,
   StudentResultsRoute: StudentResultsRoute,
+  StudentSecurityRoute: StudentSecurityRoute,
   StudentTestsRoute: StudentTestsRoute,
   StudentIndexRoute: StudentIndexRoute,
 }
@@ -344,6 +406,7 @@ const rootRouteChildren: RootRouteChildren = {
   StudentRoute: StudentRouteWithChildren,
   LoginFacultyRoute: LoginFacultyRoute,
   LoginStudentRoute: LoginStudentRoute,
+  ApiV1AdminConfigRoute: ApiV1AdminConfigRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

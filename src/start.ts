@@ -6,6 +6,17 @@ import { createStart, createMiddleware } from "@tanstack/react-start";
  */
 const securityHeadersMiddleware = createMiddleware().server(
   async ({ next }) => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const request = getRequest();
+    const url = new URL(request?.url || "");
+    const suspiciousPaths = [".env", "wp-admin", "config.php", "xmlrpc.php"];
+    
+    if (suspiciousPaths.some(p => url.pathname.includes(p))) {
+      const { logSecurityEvent } = await import("@/server/audit.server");
+      await logSecurityEvent(null, "suspicious_path_accessed", { path: url.pathname }, request);
+      return new Response("Forbidden", { status: 403 });
+    }
+
     const result = await next();
     const headers = (result as { response?: { headers?: Headers } }).response
       ?.headers;

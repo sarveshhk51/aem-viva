@@ -1465,7 +1465,13 @@ function TestPage() {
           </span>
         </div>
         <div className="flex items-center gap-4">
-          <div className="text-sm font-mono tabular-nums px-3 py-1 rounded-md bg-secondary">
+          <div
+            className={`text-sm font-mono tabular-nums px-3 py-1 rounded-md transition-colors duration-300 ${
+              secondsLeft <= 10
+                ? "bg-destructive/20 text-destructive animate-pulse border border-destructive/50"
+                : "bg-secondary"
+            }`}
+          >
             {fmt(secondsLeft)}
           </div>
           <span className="h-2 w-2 rounded-full bg-destructive animate-pulse" />

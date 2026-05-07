@@ -1,12 +1,12 @@
 /**
- * Faculty live-view: snapshot-based feed using the same event schema we'd
- * use with LiveKit/SFU. Subscribes to attempt_snapshots + proctor_events
- * via realtime and renders the latest frame per active student.
- *
- * To upgrade to true WebRTC later, swap the snapshot signed-URL for a
- * <video> element bound to a LiveKit Room track — the event schema and
- * faculty UI stay identical.
- */
+* Faculty live-view: snapshot-based feed using the same event schema we'd
+* use with LiveKit/SFU. Subscribes to attempt_snapshots + proctor_events
+* via realtime and renders the latest frame per active student.
+*
+* To upgrade to true WebRTC later, swap the snapshot signed-URL for a
+* <video> element bound to a LiveKit Room track — the event schema and
+* faculty UI stay identical.
+*/
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -242,14 +242,14 @@ function LivePage() {
       const meta = r.attempt_id ? attemptMetaMap.get(r.attempt_id) ?? null : null;
       const attemptStatus = meta?.status ?? null;
       const endsAt = meta?.ends_at ?? null;
-      
+
       // If attempt exists, use its ends_at. 
       // If NO attempt yet, the "slot" expires X minutes after approval (let's assume 5 mins for start window).
       // Or better: if they haven't started within a reasonable time, free the slot.
       // But the user said "the timer for the slot is the same as that for the test".
       // Since we don't know the test duration easily here without a join, let's just 
       // check if attemptStatus is submitted or if endsAt is past.
-      
+
       const isExpired = endsAt ? new Date(endsAt).getTime() < Date.now() : false;
 
       let derived: QueueStatus = r.status as QueueStatus;
@@ -410,16 +410,16 @@ function LivePage() {
       .channel("proctoring")
       .on("broadcast", { event: "snapshot" }, (payload) => {
         const { attempt_id, url, at } = payload.payload;
-        setCards((cur) => cur.map((c) => 
-          c.attempt_id === attempt_id 
-            ? { ...c, latest_snapshot_url: url, latest_event_at: at } 
+        setCards((cur) => cur.map((c) =>
+          c.attempt_id === attempt_id
+            ? { ...c, latest_snapshot_url: url, latest_event_at: at }
             : c
         ));
       })
       .subscribe();
 
-    return () => { 
-      void supabase.removeChannel(ch); 
+    return () => {
+      void supabase.removeChannel(ch);
       void supabase.removeChannel(broadcastCh);
     };
   }, [reload, handleSnapshot]);
@@ -453,75 +453,72 @@ function LivePage() {
         </div>
       </header>
 
-      <div className="space-y-8">
-        {/* TOP ROW: Approval Requests (Left) + Live Feeds (Right) */}
-        <div className="grid lg:grid-cols-[1fr_420px] gap-8 items-start">
-          <div className="space-y-8 min-w-0">
-            {/* Immediate attention: Start requests */}
-            {pending.length > 0 && (
-              <div className="rounded-3xl border border-primary/30 bg-primary/5 p-6 shadow-soft">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="font-display text-xl font-semibold">Immediate attention: Start requests</h2>
-                  <span className="px-2.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-bold uppercase tracking-wider">
-                    {pending.length} waiting
-                  </span>
-                </div>
-                <div className="grid gap-3">
-                  {pending.map((r) => (
-                    <div key={r.id} className="flex items-center justify-between gap-4 rounded-2xl bg-background border border-border p-4 shadow-sm hover:border-primary/30 transition-colors">
-                      <div className="min-w-0">
-                        <div className="text-base font-bold truncate">{r.student_name}</div>
-                        <div className="text-sm text-muted-foreground truncate">
-                          {r.student_email && <span className="font-mono text-xs">{r.student_email}</span>}
-                          {r.student_email && " · "}
-                          {r.test_title} · {timeAgo(r.requested_at)}
-                        </div>
-                      </div>
-                      <div className="flex gap-2 shrink-0">
-                        <button
-                          disabled={reviewing === r.id}
-                          onClick={() => void handleReview(r.id, false)}
-                          className="px-4 py-2 text-sm font-semibold rounded-xl border border-border hover:bg-secondary disabled:opacity-50 transition-colors"
-                        >
-                          Reject
-                        </button>
-                        <button
-                          disabled={reviewing === r.id}
-                          onClick={() => void handleReview(r.id, true)}
-                          className="px-6 py-2 text-sm font-bold rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 shadow-lg shadow-primary/20 transition-all"
-                        >
-                          {reviewing === r.id ? "…" : "Approve"}
-                        </button>
+      <div className="grid lg:grid-cols-[1fr_400px] gap-8">
+        <div className="space-y-8">
+          {/* Immediate attention: Start requests */}
+          {pending.length > 0 && (
+            <div className="rounded-3xl border border-primary/30 bg-primary/5 p-6 shadow-soft">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="font-display text-xl font-semibold">Immediate attention: Start requests</h2>
+                <span className="px-2.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-bold uppercase tracking-wider">
+                  {pending.length} waiting
+                </span>
+              </div>
+              <div className="grid gap-3">
+                {pending.map((r) => (
+                  <div key={r.id} className="flex items-center justify-between gap-4 rounded-2xl bg-background border border-border p-4 shadow-sm hover:border-primary/30 transition-colors">
+                    <div className="min-w-0">
+                      <div className="text-base font-bold truncate">{r.student_name}</div>
+                      <div className="text-sm text-muted-foreground truncate">
+                        {r.student_email && <span className="font-mono text-xs">{r.student_email}</span>}
+                        {r.student_email && " · "}
+                        {r.test_title} · {timeAgo(r.requested_at)}
                       </div>
                     </div>
-                  ))}
-                </div>
+                    <div className="flex gap-2 shrink-0">
+                      <button
+                        disabled={reviewing === r.id}
+                        onClick={() => void handleReview(r.id, false)}
+                        className="px-4 py-2 text-sm font-semibold rounded-xl border border-border hover:bg-secondary disabled:opacity-50 transition-colors"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        disabled={reviewing === r.id}
+                        onClick={() => void handleReview(r.id, true)}
+                        className="px-6 py-2 text-sm font-bold rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 shadow-lg shadow-primary/20 transition-all"
+                      >
+                        {reviewing === r.id ? "…" : "Approve"}
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
-            )}
-
-            {/* Approval Queue Section */}
-            <div className="space-y-4">
-              <h2 className="font-display text-xl font-semibold">Approval queue & student status</h2>
-              <ApprovalQueue
-                rows={queue}
-                reviewing={reviewing}
-                onReview={(id, approve) => void handleReview(id, approve)}
-                onEmergency={(attemptId, action) => void handleEmergency(attemptId, action)}
-              />
             </div>
+          )}
+
+          {/* Full Approval Queue Section */}
+          <div className="space-y-4">
+            <h2 className="font-display text-xl font-semibold">Approval queue & student status</h2>
+            <ApprovalQueue
+              rows={queue}
+              reviewing={reviewing}
+              onReview={(id, approve) => void handleReview(id, approve)}
+              onEmergency={(attemptId, action) => void handleEmergency(attemptId, action)}
+            />
           </div>
 
-          {/* Right Column: Live Feeds */}
-          <div className="space-y-4 lg:sticky lg:top-8">
+          {/* Live grid (Moved below queue) */}
+          <div className="space-y-4">
             <h2 className="font-display text-xl font-semibold">Live feeds</h2>
             {loading ? (
               <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">Loading…</div>
             ) : cards.length === 0 ? (
-              <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground italic">
+              <div className="rounded-3xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
                 No active feeds.
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {cards.map((c) => {
                   const active = selectedAttempt === c.attempt_id;
                   return (
@@ -582,69 +579,46 @@ function LivePage() {
           </div>
         </div>
 
-        {/* BOTTOM SECTION: Timeline, Audit, and History */}
-        <div className="grid lg:grid-cols-2 gap-8">
-          {/* Violation Timeline */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-semibold">Violation timeline</h2>
-              <div className="flex gap-1">
-                {(["all", "phone", "multi_person"] as FilterKind[]).map((k) => (
-                  <button
-                    key={k}
-                    onClick={() => setFilter(k)}
-                    className={`px-2 py-1 rounded text-[10px] font-bold uppercase border transition-colors ${
-                      filter === k ? "bg-foreground text-background border-foreground" : "border-border text-muted-foreground hover:bg-secondary"
-                    }`}
-                  >
-                    {k === "all" ? "All" : k === "phone" ? "Phone" : "Multi"}
-                  </button>
-                ))}
+        <aside className="space-y-8">
+          {/* Timeline */}
+          <div className="rounded-3xl bg-background border border-border overflow-hidden shadow-soft">
+            <div className="px-6 py-4 border-b border-border">
+              <h2 className="font-display font-semibold">Violation timeline</h2>
+            </div>
+            {filteredEvents.length === 0 ? (
+              <div className="px-6 py-8 text-center text-sm text-muted-foreground">No events.</div>
+            ) : (
+              <div className="divide-y divide-border max-h-[20rem] overflow-y-auto font-mono text-[11px]">
+                <AnimatePresence initial={false}>
+                  {filteredEvents.map((e) => (
+                    <motion.div
+                      key={e.id}
+                      initial={{ opacity: 0, x: -6 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      className="px-6 py-3 flex items-center justify-between"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`px-1.5 py-0.5 rounded uppercase ${e.kind === "phone" ? "bg-destructive/15 text-destructive" : e.kind === "multi_person" ? "bg-warning/20 text-warning-foreground" : "bg-secondary text-muted-foreground"}`}>
+                          {e.kind === "phone" ? "PHN" : e.kind === "multi_person" ? "MLT" : e.kind === "no_person" ? "ABS" : "REC"}
+                        </span>
+                        <button onClick={() => setSelectedAttempt(e.attempt_id)} className="font-bold truncate hover:underline">
+                          {e.student_name}
+                        </button>
+                      </div>
+                      <span className="text-muted-foreground shrink-0">{timeAgo(e.created_at)}</span>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
               </div>
-            </div>
-            <div className="rounded-3xl bg-background border border-border overflow-hidden shadow-soft">
-              {filteredEvents.length === 0 ? (
-                <div className="px-6 py-12 text-center text-sm text-muted-foreground">No events found.</div>
-              ) : (
-                <div className="divide-y divide-border max-h-[24rem] overflow-y-auto font-mono text-[11px]">
-                  <AnimatePresence initial={false}>
-                    {filteredEvents.map((e) => (
-                      <motion.div
-                        key={e.id}
-                        initial={{ opacity: 0, x: -6 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        className="px-6 py-3 flex items-center justify-between hover:bg-secondary/20 transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className={`px-1.5 py-0.5 rounded uppercase ${
-                            e.kind === "phone" ? "bg-destructive/15 text-destructive" 
-                            : e.kind === "multi_person" ? "bg-warning/20 text-warning-foreground" 
-                            : "bg-secondary text-muted-foreground"
-                          }`}>
-                            {e.kind === "phone" ? "PHN" : e.kind === "multi_person" ? "MLT" : e.kind === "no_person" ? "ABS" : "REC"}
-                          </span>
-                          <button 
-                            onClick={() => setSelectedAttempt(e.attempt_id)} 
-                            className={`font-bold truncate hover:underline ${selectedAttempt === e.attempt_id ? "text-primary" : ""}`}
-                          >
-                            {e.student_name}
-                          </button>
-                        </div>
-                        <span className="text-muted-foreground shrink-0 tabular-nums">{timeAgo(e.created_at)}</span>
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
-                </div>
-              )}
-            </div>
+            )}
           </div>
 
-          {/* Audit Log and History Column */}
-          <div className="space-y-8">
-            <AuditLog rows={audit} clearing={clearingAudit} onClear={clearAuditHistory} />
-            <CompletedSessions rows={queue.filter(r => r.status === "completed" || r.status === "expired")} />
-          </div>
-        </div>
+          {/* Audit log */}
+          <AuditLog rows={audit} clearing={clearingAudit} onClear={clearAuditHistory} />
+
+          {/* Recently Completed (Previous Occupied Slots) */}
+          <CompletedSessions rows={queue.filter(r => r.status === "completed" || r.status === "expired")} />
+        </aside>
       </div>
     </div>
   );
@@ -662,12 +636,12 @@ function timeAgo(iso: string) {
 
 function statusBadge(s: QueueStatus) {
   const map: Record<QueueStatus, { label: string; cls: string }> = {
-    waiting:   { label: "Waiting",   cls: "bg-warning/15 text-warning-foreground border-warning/30" },
-    approved:  { label: "Approved",  cls: "bg-primary/15 text-primary border-primary/30" },
-    active:    { label: "Active",    cls: "bg-success/15 text-success-foreground border-success/30 shadow-lg shadow-success/10 animate-pulse" },
+    waiting: { label: "Waiting", cls: "bg-warning/15 text-warning-foreground border-warning/30" },
+    approved: { label: "Approved", cls: "bg-primary/15 text-primary border-primary/30" },
+    active: { label: "Active", cls: "bg-success/15 text-success-foreground border-success/30 shadow-lg shadow-success/10 animate-pulse" },
     completed: { label: "Completed", cls: "bg-secondary text-muted-foreground border-border" },
-    rejected:  { label: "Rejected",  cls: "bg-destructive/15 text-destructive border-destructive/30" },
-    expired:   { label: "Expired",   cls: "bg-secondary text-muted-foreground border-border opacity-60" },
+    rejected: { label: "Rejected", cls: "bg-destructive/15 text-destructive border-destructive/30" },
+    expired: { label: "Expired", cls: "bg-secondary text-muted-foreground border-border opacity-60" },
     cancelled: { label: "Cancelled", cls: "bg-secondary text-muted-foreground border-border opacity-60" },
   };
   const v = map[s] ?? map.waiting;
@@ -687,7 +661,7 @@ interface ApprovalQueueProps {
 
 function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueueProps) {
   const [expandedTests, setExpandedTests] = useState<Record<string, boolean>>({});
-  
+
   const grouped = useMemo(() => {
     const m = new Map<string, { test_title: string; rows: QueueRow[] }>();
     rows.forEach((r) => {
@@ -724,36 +698,24 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
                       Slot Occupied: {activeRow.student_name}
                     </span>
                     <div className="flex gap-1 ml-2 border-l border-warning/30 pl-2">
-                      {activeRow.attempt_id ? (
-                        <>
-                          <button
-                            onClick={() => onEmergency(activeRow.attempt_id!, "pause")}
-                            title="Pause active viva"
-                            className="p-1 rounded hover:bg-warning/20 transition-colors"
-                          >
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4">
-                              <path d="M10 4h-2v16h2V4zm6 0h-2v16h2V4z" />
-                            </svg>
-                          </button>
-                          <button
-                            onClick={() => onEmergency(activeRow.attempt_id!, "cancel")}
-                            title="Cancel active viva"
-                            className="p-1 rounded hover:bg-warning/20 transition-colors"
-                          >
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4">
-                              <path d="M18 6L6 18M6 6l12 12" />
-                            </svg>
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          onClick={() => onReview(activeRow.request_id, false)}
-                          title="Cancel approval to free slot"
-                          className="p-1 rounded hover:bg-warning/20 transition-colors text-[10px] font-bold px-2 uppercase"
-                        >
-                          Cancel
-                        </button>
-                      )}
+                      <button
+                        onClick={() => onEmergency(activeRow.attempt_id!, "pause")}
+                        title="Pause active viva"
+                        className="p-1 rounded hover:bg-warning/20 transition-colors"
+                      >
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4">
+                          <path d="M10 4h-2v16h2V4zm6 0h-2v16h2V4z" />
+                        </svg>
+                      </button>
+                      <button
+                        onClick={() => onEmergency(activeRow.attempt_id!, "cancel")}
+                        title="Cancel active viva"
+                        className="p-1 rounded hover:bg-warning/20 transition-colors"
+                      >
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4">
+                          <path d="M18 6L6 18M6 6l12 12" />
+                        </svg>
+                      </button>
                     </div>
                   </div>
                 ) : (
@@ -785,7 +747,7 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
                           </div>
                         </div>
                       </div>
-                      
+
                       <div className="flex items-center gap-2">
                         {canAct ? (
                           <div className="flex gap-2 shrink-0">
@@ -820,16 +782,6 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
                               className="px-4 py-1.5 text-[11px] font-bold rounded-lg bg-destructive/10 text-destructive border border-destructive/30 hover:bg-destructive/20 disabled:opacity-50"
                             >
                               Cancel
-                            </button>
-                          </div>
-                        ) : r.status === "approved" ? (
-                          <div className="flex gap-2 shrink-0">
-                            <button
-                              disabled={reviewing === r.request_id}
-                              onClick={() => onReview(r.request_id, false)}
-                              className="px-3 py-1.5 text-[11px] font-bold rounded-lg border border-border hover:bg-secondary disabled:opacity-50 transition-colors"
-                            >
-                              Cancel Approval
                             </button>
                           </div>
                         ) : (
@@ -882,12 +834,11 @@ function AuditLog({ rows, clearing, onClear }: { rows: AuditRow[]; clearing: boo
         {rows.map((a) => (
           <div key={a.id} className="px-6 py-2.5 flex items-center justify-between gap-3 text-sm">
             <div className="min-w-0 flex items-center gap-3">
-              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded uppercase ${
-                a.action === "approved" ? "bg-primary/15 text-primary"
+              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded uppercase ${a.action === "approved" ? "bg-primary/15 text-primary"
                 : a.action === "rejected" ? "bg-destructive/15 text-destructive"
-                : a.action === "completed" ? "bg-success/15 text-success-foreground"
-                : "bg-secondary text-muted-foreground"
-              }`}>
+                  : a.action === "completed" ? "bg-success/15 text-success-foreground"
+                    : "bg-secondary text-muted-foreground"
+                }`}>
                 {a.action}
               </span>
               <span className="font-medium truncate">{a.student_name}</span>

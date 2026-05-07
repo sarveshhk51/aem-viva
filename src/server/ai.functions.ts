@@ -11,6 +11,8 @@ import {
   evaluateAnswer,
   analyzeSnapshot,
 } from "./ai.server";
+import { logSecurityEvent } from "./audit.server";
+import { getRequest } from "@tanstack/react-start/server";
 
 function safeFail(scope: string, err: unknown, userMessage: string): never {
   console.error(`[${scope}]`, err);
@@ -29,11 +31,13 @@ async function requireFacultyRole(userId: string): Promise<void> {
   }
 }
 
+import { rateLimitMiddleware } from "@/middleware/rate-limiter";
+
 /* =====================================================================
  * Generate questions from syllabus topics + notes (no document required).
  * ===================================================================== */
 export const generateQuestionsFromSyllabusFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireSupabaseAuth, rateLimitMiddleware])
   .inputValidator(
     (d: {
       classroomId: string;
@@ -62,6 +66,11 @@ export const generateQuestionsFromSyllabusFn = createServerFn({ method: "POST" }
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await requireFacultyRole(userId);
+    
+    await logSecurityEvent(userId, "generate_questions_start", { 
+      classroomId: data.classroomId,
+      topicCount: data.topics.length 
+    }, getRequest());
 
     const { data: cls, error: clsErr } = await supabase
       .from("classrooms")
@@ -121,7 +130,7 @@ export const generateQuestionsFromSyllabusFn = createServerFn({ method: "POST" }
  * Evaluate a student's spoken answer for ONE attempt_question.
  * ===================================================================== */
 export const evaluateAttemptQuestionFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireSupabaseAuth, rateLimitMiddleware])
   .inputValidator((d: { attemptQuestionId: string; transcript: string }) => {
     if (!d?.attemptQuestionId) throw new Error("attemptQuestionId is required");
     return {
@@ -184,7 +193,7 @@ export const evaluateAttemptQuestionFn = createServerFn({ method: "POST" })
  * rule (>=75% full, >=60% half, else 0).
  * ===================================================================== */
 export const submitAndEvaluateAttemptFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireSupabaseAuth, rateLimitMiddleware])
   .inputValidator(
     (d: {
       attemptId: string;
@@ -202,6 +211,11 @@ export const submitAndEvaluateAttemptFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
+
+    await logSecurityEvent(userId, "attempt_submission_start", { 
+      attemptId: data.attemptId,
+      answerCount: data.answers.length 
+    }, getRequest());
 
     // 1) Verify attempt belongs to caller and is still active.
     const { data: attempt, error: attErr } = await supabase

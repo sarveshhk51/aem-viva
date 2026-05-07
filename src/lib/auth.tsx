@@ -89,6 +89,25 @@ function getTabSessionToken(): string {
   }
 }
 
+async function getFingerprint(): Promise<string> {
+  if (typeof window === "undefined") return "server";
+  try {
+    const payload = [
+      navigator.userAgent,
+      navigator.language,
+      screen.colorDepth,
+      screen.width + "x" + screen.height,
+      new Date().getTimezoneOffset(),
+    ].join("|");
+    const msgUint8 = new TextEncoder().encode(payload);
+    const hashBuffer = await crypto.subtle.digest("SHA-256", msgUint8);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return "unknown";
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -96,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const sessionGuardTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastUidRef = useRef<string | null>(null);
+  const fingerprintRef = useRef<string | null>(null);
 
   const loadUserContext = useCallback(async (uid: string) => {
     const [{ data: prof }, { data: roleRows }] = await Promise.all([
@@ -137,9 +157,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const claimSession = useCallback(async (_uid: string) => {
     const token = getTabSessionToken();
     if (!token) return;
+    const fingerprint = await getFingerprint();
+    fingerprintRef.current = fingerprint;
     try {
       await supabase.rpc("claim_active_session", {
         _token: token,
+        _fingerprint: fingerprint,
         _user_agent:
           typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 200) : undefined,
       });
@@ -152,11 +175,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const verifySession = useCallback(async () => {
     const token = getTabSessionToken();
     if (!token) return;
+    const fingerprint = fingerprintRef.current ?? (await getFingerprint());
     try {
-      const { data, error } = await supabase.rpc("is_session_active", { _token: token });
+      const { data, error } = await supabase.rpc("is_session_active", { 
+        _token: token,
+        _fingerprint: fingerprint 
+      });
       if (error) return;
       if (data === false) {
-        // Another device logged in; force this tab out.
+        // Another device logged in or fingerprint changed; force this tab out.
         await signOut();
       }
     } catch {

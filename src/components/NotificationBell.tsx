@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
-import { Bell, CheckCheck } from "lucide-react";
+import { Bell, CheckCheck, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -131,19 +131,26 @@ export function NotificationBell() {
 
   const unread = items.filter((n) => !n.read_at).length;
 
-  const markAllRead = async () => {
-    if (!user || unread === 0) return;
-    const ids = items.filter((n) => !n.read_at).map((n) => n.id);
-    setItems((prev) => prev.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })));
-    await supabase
-      .from("notifications")
-      .update({ read_at: new Date().toISOString() })
-      .in("id", ids);
+  const deleteNotification = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setItems((prev) => prev.filter((n) => n.id !== id));
+    await supabase.from("notifications").delete().eq("id", id);
+  };
+
+  const deleteAll = async () => {
+    if (!user || items.length === 0) return;
+    if (!confirm("Are you sure you want to delete all notifications?")) return;
+    setItems([]);
+    await supabase.from("notifications").delete().eq("user_id", user.id);
   };
 
   const markRead = async (id: string) => {
+    const item = items.find((n) => n.id === id);
+    if (item?.read_at) return;
+
     setItems((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read_at: n.read_at ?? new Date().toISOString() } : n)),
+      prev.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n)),
     );
     await supabase
       .from("notifications")
@@ -178,14 +185,14 @@ export function NotificationBell() {
           >
             <div className="px-4 py-3 border-b border-border/40 flex items-center justify-between">
               <div className="text-sm font-semibold">Notifications</div>
-              {unread > 0 && (
+              {items.length > 0 && (
                 <button
                   type="button"
-                  onClick={markAllRead}
-                  className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5"
+                  onClick={deleteAll}
+                  className="text-xs text-muted-foreground hover:text-destructive inline-flex items-center gap-1.5 transition-colors"
                 >
-                  <CheckCheck className="h-3.5 w-3.5" />
-                  Mark all read
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete all
                 </button>
               )}
             </div>
@@ -198,7 +205,7 @@ export function NotificationBell() {
                 items.map((n) => {
                   const inner = (
                     <div
-                      className={`px-4 py-3 border-b border-border/40 last:border-0 hover:bg-secondary/40 transition-colors cursor-pointer ${
+                      className={`relative group/item px-4 py-3 border-b border-border/40 last:border-0 hover:bg-secondary/40 transition-colors cursor-pointer ${
                         n.read_at ? "opacity-70" : ""
                       }`}
                       onClick={() => {
@@ -208,7 +215,7 @@ export function NotificationBell() {
                         }
                       }}
                     >
-                      <div className="flex items-start gap-2.5">
+                      <div className="flex items-start gap-2.5 pr-6">
                         {!n.read_at && (
                           <span className="mt-1.5 h-2 w-2 rounded-full bg-primary shrink-0" />
                         )}
@@ -227,6 +234,14 @@ export function NotificationBell() {
                           </div>
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={(e) => void deleteNotification(e, n.id)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg opacity-0 group-hover/item:opacity-100 hover:bg-destructive/10 hover:text-destructive transition-all"
+                        title="Delete notification"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
                     </div>
                   );
                   return n.link ? (

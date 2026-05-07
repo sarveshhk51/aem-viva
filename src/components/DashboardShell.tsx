@@ -1,7 +1,7 @@
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, LogOut, Menu, X } from "lucide-react";
+import { ChevronDown, LogOut, Menu, X, ShieldCheck } from "lucide-react";
 import { Logo } from "./Logo";
 import { Aurora } from "./Aurora";
 import { Avatar } from "./Avatar";
@@ -10,7 +10,7 @@ import { useAuth, displayName } from "@/lib/auth";
 
 export interface NavItem {
   label: string;
-  to: string;
+  to: any;
   icon: ReactNode;
 }
 
@@ -24,9 +24,10 @@ interface DashboardShellProps {
   /** Either flat items (legacy) or grouped sections. */
   items?: NavItem[];
   sections?: NavSection[];
+  children?: ReactNode;
 }
 
-export function DashboardShell({ role, items, sections }: DashboardShellProps) {
+export function DashboardShell({ role, items, sections, children }: DashboardShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { profile, user, loading, hasRole, signOut } = useAuth();
@@ -40,11 +41,11 @@ export function DashboardShell({ role, items, sections }: DashboardShellProps) {
   useEffect(() => {
     if (loading) return;
     if (!user) {
-      navigate({ to: role === "faculty" ? "/login/faculty" : "/login/student" });
+      navigate({ to: (role === "faculty" ? "/login/faculty" : "/login/student") as any });
       return;
     }
     if (!hasRole(role)) {
-      navigate({ to: hasRole("faculty") ? "/faculty" : "/student" });
+      navigate({ to: (hasRole("faculty") ? "/faculty" : "/student") as any });
     }
   }, [loading, user, hasRole, role, navigate]);
 
@@ -82,45 +83,65 @@ export function DashboardShell({ role, items, sections }: DashboardShellProps) {
           </div>
 
           <nav className="flex-1 p-2.5 space-y-4 overflow-y-auto">
-            {navSections.map((section, sIdx) => (
-              <div key={sIdx} className="space-y-1">
-                {section.heading && (
-                  <div className="px-3 pt-2 pb-1 text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground/70">
-                    {section.heading}
-                  </div>
-                )}
-                {section.items.map((item) => {
-                  const active = location.pathname === item.to;
-                  return (
-                    <Link
-                      key={item.to}
-                      to={item.to}
-                      preload="intent"
-                      className={`relative flex items-center gap-3 px-3 py-2.5 rounded-2xl text-sm font-medium transition-all duration-200 group ${
-                        active
-                          ? "text-primary-foreground"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId={`nav-bg-${role}`}
-                          className="absolute inset-0 rounded-2xl shadow-glow"
-                          style={{ background: "var(--gradient-primary)" }}
-                          transition={{ type: "spring", bounce: 0.18, duration: 0.5 }}
-                        />
-                      )}
-                      <span className="relative flex items-center gap-3 transition-transform duration-200 group-hover:translate-x-0.5">
-                        <span className="h-5 w-5 flex items-center justify-center">
-                          {item.icon}
+            {navSections.map((section, sIdx) => {
+              const items = section.items;
+              const [expanded, setExpanded] = useState(false);
+              const hasMore = items.length > 5;
+              const visibleItems = expanded ? items : items.slice(0, 5);
+
+              return (
+                <div key={sIdx} className="space-y-1">
+                  {section.heading && (
+                    <div className="px-3 pt-2 pb-1 text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground/70">
+                      {section.heading}
+                    </div>
+                  )}
+                  {visibleItems.map((item) => {
+                    const active = location.pathname === item.to;
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        preload="intent"
+                        className={`relative flex items-center gap-3 px-3 py-2.5 rounded-2xl text-sm font-medium transition-all duration-200 group ${
+                          active
+                            ? "text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId={`nav-bg-${role}`}
+                            className="absolute inset-0 rounded-2xl shadow-glow"
+                            style={{ background: "var(--gradient-primary)" }}
+                            transition={{ type: "spring", bounce: 0.18, duration: 0.5 }}
+                          />
+                        )}
+                        <span className="relative flex items-center gap-3 transition-transform duration-200 group-hover:translate-x-0.5">
+                          <span className="h-5 w-5 flex items-center justify-center">
+                            {item.icon}
+                          </span>
+                          {item.label}
                         </span>
-                        {item.label}
-                      </span>
-                    </Link>
-                  );
-                })}
-              </div>
-            ))}
+                      </Link>
+                    );
+                  })}
+                  {hasMore && (
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(!expanded)}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-[11px] font-bold text-muted-foreground hover:text-foreground uppercase tracking-widest transition-colors"
+                    >
+                      {expanded ? (
+                        <>Show Less <ChevronDown className="h-3 w-3 rotate-180" /></>
+                      ) : (
+                        <>Show {items.length - 5} More <ChevronDown className="h-3 w-3" /></>
+                      )}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </nav>
 
           {/* Profile section */}
@@ -156,10 +177,17 @@ export function DashboardShell({ role, items, sections }: DashboardShellProps) {
                   transition={{ duration: 0.15, ease: [0.2, 0.8, 0.2, 1] }}
                   className="absolute bottom-full left-2.5 right-2.5 mb-2 glass-strong rounded-2xl shadow-elevated border border-border/60 overflow-hidden"
                 >
+                  <Link
+                    to={`/${role}/security` as any}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-foreground hover:bg-secondary transition-colors"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    Security Settings
+                  </Link>
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-foreground hover:bg-destructive/10 hover:text-destructive transition-colors border-t border-border/40"
                   >
                     <LogOut className="h-4 w-4" />
                     Sign out
@@ -259,7 +287,7 @@ export function DashboardShell({ role, items, sections }: DashboardShellProps) {
           transition={{ duration: 0.25, ease: [0.2, 0.8, 0.2, 1] }}
           className="flex-1 max-w-7xl w-full mx-auto p-5 md:p-8"
         >
-          <Outlet />
+          {children || <Outlet />}
         </motion.div>
       </main>
 
