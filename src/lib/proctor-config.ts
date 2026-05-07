@@ -28,12 +28,15 @@ export const PROCTOR_LIMITS = {
 } as const;
 
 export function clampProctorConfig(c: Partial<ProctorConfig>): ProctorConfig {
-  const clamp = (v: number, min: number, max: number) =>
-    Math.min(max, Math.max(min, v));
+  const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
   return {
     fps: clamp(c.fps ?? DEFAULT_PROCTOR_CONFIG.fps, PROCTOR_LIMITS.fps.min, PROCTOR_LIMITS.fps.max),
     resize: Math.round(
-      clamp(c.resize ?? DEFAULT_PROCTOR_CONFIG.resize, PROCTOR_LIMITS.resize.min, PROCTOR_LIMITS.resize.max),
+      clamp(
+        c.resize ?? DEFAULT_PROCTOR_CONFIG.resize,
+        PROCTOR_LIMITS.resize.min,
+        PROCTOR_LIMITS.resize.max,
+      ),
     ),
     confidence: clamp(
       c.confidence ?? DEFAULT_PROCTOR_CONFIG.confidence,

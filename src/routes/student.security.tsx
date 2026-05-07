@@ -1,4 +1,3 @@
-
 import { createFileRoute } from "@tanstack/react-router";
 import { DashboardShell } from "@/components/DashboardShell";
 import { SecuritySettings } from "@/components/SecuritySettings";
@@ -19,15 +18,11 @@ function StudentSecurityPage() {
     },
     {
       heading: "Assessments",
-      items: [
-        { label: "My Results", to: "/student/results", icon: <BarChart3 size={18} /> },
-      ],
+      items: [{ label: "My Results", to: "/student/results", icon: <BarChart3 size={18} /> }],
     },
     {
       heading: "System",
-      items: [
-        { label: "Security", to: "/student/security", icon: <ShieldCheck size={18} /> },
-      ],
+      items: [{ label: "Security", to: "/student/security", icon: <ShieldCheck size={18} /> }],
     },
   ];
 
@@ -35,9 +30,11 @@ function StudentSecurityPage() {
     <div className="max-w-4xl mx-auto">
       <header className="mb-10">
         <h1 className="text-3xl font-display font-bold tracking-tight mb-2">Security Settings</h1>
-        <p className="text-muted-foreground">Manage your account security and authentication methods.</p>
+        <p className="text-muted-foreground">
+          Manage your account security and authentication methods.
+        </p>
       </header>
-      
+
       <SecuritySettings />
     </div>
   );

@@ -75,7 +75,9 @@ function MonitorPage() {
 
   // Audit log
   const [showAuditLog, setShowAuditLog] = useState(false);
-  const [auditFilter, setAuditFilter] = useState<"all" | "violation" | "proctor" | "attempt">("all");
+  const [auditFilter, setAuditFilter] = useState<"all" | "violation" | "proctor" | "attempt">(
+    "all",
+  );
 
   // Student detail / marks override
   const [selectedAttempt, setSelectedAttempt] = useState<Attempt | null>(null);
@@ -88,10 +90,7 @@ function MonitorPage() {
     if (!user) return;
     setLoading(true);
     // Get classrooms → tests → attempts → enrich
-    const { data: cls } = await supabase
-      .from("classrooms")
-      .select("id")
-      .eq("faculty_id", user.id);
+    const { data: cls } = await supabase.from("classrooms").select("id").eq("faculty_id", user.id);
     const classIds = (cls ?? []).map((c) => c.id);
     if (classIds.length === 0) {
       setAttempts([]);
@@ -118,14 +117,12 @@ function MonitorPage() {
     const { data: atts } = await supabase
       .from("attempts")
       .select(
-        "id,test_id,student_id,status,started_at,ends_at,total_questions,correct_count,score_pct"
+        "id,test_id,student_id,status,started_at,ends_at,total_questions,correct_count,score_pct",
       )
       .in("test_id", testIds)
       .order("started_at", { ascending: false });
 
-    const studentIds = Array.from(
-      new Set((atts ?? []).map((a) => a.student_id))
-    );
+    const studentIds = Array.from(new Set((atts ?? []).map((a) => a.student_id)));
     const profMap = new Map<string, Profile>();
     if (studentIds.length > 0) {
       const { data: profs } = await supabase
@@ -148,7 +145,7 @@ function MonitorPage() {
       enrichedAttempts.map((a) => [
         a.id,
         { student_name: a.student_name, test_title: a.test_title },
-      ])
+      ]),
     );
 
     if (attemptIds.length > 0) {
@@ -176,7 +173,7 @@ function MonitorPage() {
           status: r.status as ResumeReq["status"],
           student_name: aMeta.get(r.attempt_id)?.student_name ?? "Student",
           test_title: aMeta.get(r.attempt_id)?.test_title ?? "Test",
-        }))
+        })),
       );
       setViolations(
         (vios ?? []).map((v) => ({
@@ -184,16 +181,14 @@ function MonitorPage() {
           details: (v.details as Record<string, unknown> | null) ?? null,
           student_name: aMeta.get(v.attempt_id)?.student_name ?? "Student",
           test_title: aMeta.get(v.attempt_id)?.test_title ?? "Test",
-        }))
+        })),
       );
 
       // Latest snapshot per attempt
       const snapMap: Record<string, string> = {};
       (snaps ?? []).forEach((s) => {
         if (!snapMap[s.attempt_id]) {
-          const { data } = supabase.storage
-            .from("viva-snapshots")
-            .getPublicUrl(s.storage_path);
+          const { data } = supabase.storage.from("viva-snapshots").getPublicUrl(s.storage_path);
           snapMap[s.attempt_id] = data.publicUrl;
         }
       });
@@ -217,28 +212,26 @@ function MonitorPage() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "attempts" },
-        () => void reloadAll()
+        () => void reloadAll(),
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "violations" },
-        () => void reloadAll()
+        () => void reloadAll(),
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "resume_requests" },
-        () => void reloadAll()
+        () => void reloadAll(),
       )
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "attempt_snapshots" },
         (payload) => {
           const s = payload.new as { attempt_id: string; storage_path: string };
-          const { data } = supabase.storage
-            .from("viva-snapshots")
-            .getPublicUrl(s.storage_path);
+          const { data } = supabase.storage.from("viva-snapshots").getPublicUrl(s.storage_path);
           setSnapshots((prev) => ({ ...prev, [s.attempt_id]: data.publicUrl }));
-        }
+        },
       )
       .subscribe();
     return () => {
@@ -304,41 +297,35 @@ function MonitorPage() {
       });
 
     // Sort by time, newest first
-    entries.sort(
-      (a, b) =>
-        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    );
+    entries.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
     if (auditFilter === "all") return entries;
     return entries.filter((e) => e.source === auditFilter);
   }, [violations, attempts, auditFilter]);
 
   // Open student detail for marks override
-  const openStudentDetail = useCallback(
-    async (att: Attempt) => {
-      setSelectedAttempt(att);
-      setMarksOverrides({});
-      setFacultyRemarks("");
-      setAttemptQuestions([]);
-      const { data } = await supabase
-        .from("attempt_questions")
-        .select(
-          "id,order_index,prompt_snapshot,transcript,ai_score,ai_feedback,marks_awarded,max_marks_snapshot"
-        )
-        .eq("attempt_id", att.id)
-        .order("order_index", { ascending: true });
-      setAttemptQuestions(
-        (data ?? []).map((q) => ({
-          ...q,
-          prompt_snapshot: q.prompt_snapshot ?? "",
-          ai_score: q.ai_score === null ? null : Number(q.ai_score),
-          marks_awarded: q.marks_awarded === null ? null : Number(q.marks_awarded),
-          max_marks_snapshot: Number(q.max_marks_snapshot ?? 10),
-        }))
-      );
-    },
-    []
-  );
+  const openStudentDetail = useCallback(async (att: Attempt) => {
+    setSelectedAttempt(att);
+    setMarksOverrides({});
+    setFacultyRemarks("");
+    setAttemptQuestions([]);
+    const { data } = await supabase
+      .from("attempt_questions")
+      .select(
+        "id,order_index,prompt_snapshot,transcript,ai_score,ai_feedback,marks_awarded,max_marks_snapshot",
+      )
+      .eq("attempt_id", att.id)
+      .order("order_index", { ascending: true });
+    setAttemptQuestions(
+      (data ?? []).map((q) => ({
+        ...q,
+        prompt_snapshot: q.prompt_snapshot ?? "",
+        ai_score: q.ai_score === null ? null : Number(q.ai_score),
+        marks_awarded: q.marks_awarded === null ? null : Number(q.marks_awarded),
+        max_marks_snapshot: Number(q.max_marks_snapshot ?? 10),
+      })),
+    );
+  }, []);
 
   // Publish result with marks overrides and mandatory remarks
   const handlePublishResult = useCallback(async () => {
@@ -348,21 +335,15 @@ function MonitorPage() {
       // Update each question's marks_awarded
       for (const q of attemptQuestions) {
         const newMarks = marksOverrides[q.id] ?? q.marks_awarded ?? 0;
-        await supabase
-          .from("attempt_questions")
-          .update({ marks_awarded: newMarks })
-          .eq("id", q.id);
+        await supabase.from("attempt_questions").update({ marks_awarded: newMarks }).eq("id", q.id);
       }
 
       // Calculate new total score
       const totalAwarded = attemptQuestions.reduce(
         (sum, q) => sum + (marksOverrides[q.id] ?? q.marks_awarded ?? 0),
-        0
+        0,
       );
-      const totalPossible = attemptQuestions.reduce(
-        (sum, q) => sum + q.max_marks_snapshot,
-        0
-      );
+      const totalPossible = attemptQuestions.reduce((sum, q) => sum + q.max_marks_snapshot, 0);
       const scorePct = totalPossible > 0 ? (totalAwarded / totalPossible) * 100 : 0;
 
       // Update attempt with score + faculty remarks
@@ -440,9 +421,7 @@ function MonitorPage() {
                     className="px-6 py-4 flex flex-wrap items-center justify-between gap-3"
                   >
                     <div>
-                      <div className="text-sm font-medium">
-                        {r.student_name}
-                      </div>
+                      <div className="text-sm font-medium">{r.student_name}</div>
                       <div className="text-xs text-muted-foreground">
                         {r.test_title} · {r.reason ?? "—"} · {timeAgo(r.created_at)}
                       </div>
@@ -474,9 +453,7 @@ function MonitorPage() {
           <h2 className="font-display font-semibold">Students</h2>
         </div>
         {loading ? (
-          <div className="px-6 py-8 text-center text-sm text-muted-foreground">
-            Loading…
-          </div>
+          <div className="px-6 py-8 text-center text-sm text-muted-foreground">Loading…</div>
         ) : attempts.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-muted-foreground">
             No attempts yet. Once students start a test, they appear here.
@@ -489,10 +466,9 @@ function MonitorPage() {
                 Math.min(
                   100,
                   ((Date.now() - new Date(a.started_at).getTime()) /
-                    (new Date(a.ends_at).getTime() -
-                      new Date(a.started_at).getTime())) *
-                    100
-                )
+                    (new Date(a.ends_at).getTime() - new Date(a.started_at).getTime())) *
+                    100,
+                ),
               );
               return (
                 <motion.div
@@ -514,11 +490,7 @@ function MonitorPage() {
                   <div className="relative group">
                     <div className="h-10 w-10 rounded-full bg-accent text-accent-foreground text-sm font-semibold flex items-center justify-center flex-shrink-0 overflow-hidden border border-border">
                       {snapshots[a.id] ? (
-                        <img 
-                          src={snapshots[a.id]} 
-                          alt="" 
-                          className="h-full w-full object-cover"
-                        />
+                        <img src={snapshots[a.id]} alt="" className="h-full w-full object-cover" />
                       ) : (
                         a.student_name.charAt(0).toUpperCase()
                       )}
@@ -527,7 +499,11 @@ function MonitorPage() {
                     <div className="absolute left-12 top-0 z-50 hidden group-hover:block pointer-events-none">
                       <div className="rounded-xl overflow-hidden border border-border shadow-2xl bg-card w-48 aspect-video">
                         {snapshots[a.id] ? (
-                          <img src={snapshots[a.id]} alt="Live Feed" className="w-full h-full object-cover" />
+                          <img
+                            src={snapshots[a.id]}
+                            alt="Live Feed"
+                            className="w-full h-full object-cover"
+                          />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground bg-muted">
                             No feed
@@ -540,9 +516,7 @@ function MonitorPage() {
                     <div className="flex items-center justify-between gap-3 mb-1.5">
                       <div className="text-sm font-medium truncate">
                         {a.student_name}{" "}
-                        <span className="text-muted-foreground font-normal">
-                          · {a.test_title}
-                        </span>
+                        <span className="text-muted-foreground font-normal">· {a.test_title}</span>
                       </div>
                       <span
                         className={`text-xs font-medium px-2 py-0.5 rounded-full ${statusStyles[a.status]}`}
@@ -567,7 +541,7 @@ function MonitorPage() {
                           }}
                         />
                       </div>
-                        <span className="text-[10px] text-muted-foreground uppercase tracking-widest w-24 text-right">
+                      <span className="text-[10px] text-muted-foreground uppercase tracking-widest w-24 text-right">
                         {a.status === "submitted"
                           ? `Score: ${a.score_pct ?? 0}%`
                           : a.status === "in_progress"
@@ -610,9 +584,7 @@ function MonitorPage() {
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="h-2 w-2 rounded-full bg-destructive flex-shrink-0" />
                     <span className="font-medium truncate">{v.student_name}</span>
-                    <span className="text-xs text-muted-foreground truncate">
-                      {v.test_title}
-                    </span>
+                    <span className="text-xs text-muted-foreground truncate">{v.test_title}</span>
                   </div>
                   <div className="flex items-center gap-3 text-xs text-muted-foreground">
                     <span className="font-mono px-2 py-0.5 rounded bg-destructive/10 text-destructive">
@@ -662,10 +634,7 @@ function MonitorPage() {
                 </div>
               ) : (
                 auditEntries.map((e) => (
-                  <div
-                    key={e.id}
-                    className="px-6 py-3 flex items-center justify-between text-sm"
-                  >
+                  <div key={e.id} className="px-6 py-3 flex items-center justify-between text-sm">
                     <div className="flex items-center gap-3 min-w-0">
                       <span
                         className={`h-2 w-2 rounded-full flex-shrink-0 ${
@@ -677,9 +646,7 @@ function MonitorPage() {
                         }`}
                       />
                       <span className="font-medium truncate">{e.student_name}</span>
-                      <span className="text-xs text-muted-foreground truncate">
-                        {e.test_title}
-                      </span>
+                      <span className="text-xs text-muted-foreground truncate">{e.test_title}</span>
                     </div>
                     <div className="flex items-center gap-3 text-xs text-muted-foreground">
                       <span
@@ -730,7 +697,12 @@ function MonitorPage() {
                 className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-accent transition-colors"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                  <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  <path
+                    d="M18 6L6 18M6 6l12 12"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
                 </svg>
               </button>
             </div>
@@ -773,13 +745,15 @@ function MonitorPage() {
                             ...p,
                             [q.id]: Math.min(
                               q.max_marks_snapshot,
-                              Math.max(0, parseFloat(e.target.value) || 0)
+                              Math.max(0, parseFloat(e.target.value) || 0),
                             ),
                           }))
                         }
                         className="w-20 px-2 py-1.5 rounded-lg border border-border bg-background text-sm text-center font-medium focus:outline-none focus:ring-2 focus:ring-primary/30"
                       />
-                      <span className="text-xs text-muted-foreground">/ {q.max_marks_snapshot}</span>
+                      <span className="text-xs text-muted-foreground">
+                        / {q.max_marks_snapshot}
+                      </span>
                     </div>
                   </div>
                 ))
@@ -805,22 +779,15 @@ function MonitorPage() {
                       <span className="font-semibold text-foreground">
                         {attemptQuestions
                           .reduce(
-                            (sum, q) =>
-                              sum + (marksOverrides[q.id] ?? q.marks_awarded ?? 0),
-                            0
+                            (sum, q) => sum + (marksOverrides[q.id] ?? q.marks_awarded ?? 0),
+                            0,
                           )
                           .toFixed(1)}
                       </span>
-                      /{" "}
-                      {attemptQuestions.reduce(
-                        (sum, q) => sum + q.max_marks_snapshot,
-                        0
-                      )}
+                      / {attemptQuestions.reduce((sum, q) => sum + q.max_marks_snapshot, 0)}
                     </div>
                     <button
-                      disabled={
-                        publishingResult || facultyRemarks.trim().length === 0
-                      }
+                      disabled={publishingResult || facultyRemarks.trim().length === 0}
                       onClick={handlePublishResult}
                       className="px-5 py-2.5 rounded-xl text-sm font-medium bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
                     >
@@ -842,21 +809,11 @@ function MonitorPage() {
   );
 }
 
-function Stat({
-  label,
-  value,
-  color,
-}: {
-  label: string;
-  value: string;
-  color: string;
-}) {
+function Stat({ label, value, color }: { label: string; value: string; color: string }) {
   return (
     <div className="rounded-2xl bg-background border border-border p-5 shadow-soft">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div
-        className={`mt-2 font-display text-3xl font-semibold tracking-tight ${color}`}
-      >
+      <div className={`mt-2 font-display text-3xl font-semibold tracking-tight ${color}`}>
         {value}
       </div>
     </div>

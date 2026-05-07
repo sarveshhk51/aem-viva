@@ -51,14 +51,8 @@ export function ConfirmDialog({
                 <AlertTriangle className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <h3 className="font-display text-lg font-semibold tracking-tight">
-                  {title}
-                </h3>
-                {description && (
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    {description}
-                  </p>
-                )}
+                <h3 className="font-display text-lg font-semibold tracking-tight">{title}</h3>
+                {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
               </div>
             </div>
             <div className="mt-6 flex justify-end gap-2">

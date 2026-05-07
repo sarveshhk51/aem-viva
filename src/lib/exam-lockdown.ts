@@ -46,10 +46,7 @@ const BLOCKED_COMBOS: Array<{
   { key: "Tab", meta: true },
 ];
 
-function matchesCombo(
-  e: KeyboardEvent,
-  combo: (typeof BLOCKED_COMBOS)[number],
-): boolean {
+function matchesCombo(e: KeyboardEvent, combo: (typeof BLOCKED_COMBOS)[number]): boolean {
   if (e.key !== combo.key) return false;
   if (combo.ctrl && !e.ctrlKey) return false;
   if (combo.shift && !e.shiftKey) return false;
@@ -57,9 +54,7 @@ function matchesCombo(
   return true;
 }
 
-export function activateLockdown(
-  onDevToolsDetected?: DevToolsCallback,
-): () => void {
+export function activateLockdown(onDevToolsDetected?: DevToolsCallback): () => void {
   const handlers: Array<{ target: EventTarget; event: string; fn: EventListener }> = [];
 
   function on<K extends keyof DocumentEventMap>(

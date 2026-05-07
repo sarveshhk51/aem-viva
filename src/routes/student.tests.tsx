@@ -4,20 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import {
-  submitAndEvaluateAttemptFn,
-  analyzeSnapshotFn,
-} from "@/server/ai.functions";
+import { submitAndEvaluateAttemptFn, analyzeSnapshotFn } from "@/server/ai.functions";
 import {
   Proctor,
   PHONE_STRIKE_LIMIT,
   MULTI_PERSON_STRIKE_LIMIT,
   type ProctorEvent,
 } from "@/lib/proctor";
-import {
-  DEFAULT_PROCTOR_CONFIG,
-  type ProctorConfig,
-} from "@/lib/proctor-config";
+import { DEFAULT_PROCTOR_CONFIG, type ProctorConfig } from "@/lib/proctor-config";
 import { activateLockdown } from "@/lib/exam-lockdown";
 
 export const Route = createFileRoute("/student/tests")({
@@ -172,7 +166,9 @@ function TestPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const proctorRef = useRef<Proctor | null>(null);
-  const snapshotBufferRef = useRef<Array<{ path: string; blob: Blob; anomaly?: string; attemptId: string }>>([]);
+  const snapshotBufferRef = useRef<
+    Array<{ path: string; blob: Blob; anomaly?: string; attemptId: string }>
+  >([]);
 
   // Proctor visible state
   const [phoneStrikes, setPhoneStrikes] = useState(0);
@@ -198,10 +194,7 @@ function TestPage() {
       setLoading(false);
       return;
     }
-    const { data: cls } = await supabase
-      .from("classrooms")
-      .select("id,name")
-      .in("id", ids);
+    const { data: cls } = await supabase.from("classrooms").select("id,name").in("id", ids);
     const nameMap = new Map<string, string>();
     (cls ?? []).forEach((c) => nameMap.set(c.id, c.name));
 
@@ -327,7 +320,7 @@ function TestPage() {
       setAheadOfMe(myIdx > 0 ? myIdx : 0);
       setActiveStudentName(null);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
     [user, queueTest],
   );
 
@@ -435,7 +428,9 @@ function TestPage() {
         await supabase
           .from("violations")
           .insert({ attempt_id: a.id, type, details: { at: Date.now() } });
-      } catch { /* non-fatal */ }
+      } catch {
+        /* non-fatal */
+      }
     };
     const handleViolation = async (type: ViolationType) => {
       const a = attemptRef.current;
@@ -450,19 +445,21 @@ function TestPage() {
             _attempt_id: a.id,
             _reason: `${type} x${n}`,
           });
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
         setLocked(true);
         setSubmitted(true);
         return;
       }
-      toast.warning(
-        `Warning ${n}/${VIOLATION_AUTO_LIMIT}: ${type.replace("_", " ")} detected.`,
-      );
+      toast.warning(`Warning ${n}/${VIOLATION_AUTO_LIMIT}: ${type.replace("_", " ")} detected.`);
       // Try to re-enter fullscreen automatically on exit
       if (type === "fullscreen_exit") {
         try {
           await document.documentElement.requestFullscreen?.();
-        } catch { /* user must re-enter manually */ }
+        } catch {
+          /* user must re-enter manually */
+        }
       }
     };
     const onVis = () => {
@@ -489,9 +486,11 @@ function TestPage() {
       // Dev tools detection — log as violation
       const a = attemptRef.current;
       if (a && !submittedRef.current) {
-        void supabase
-          .from("violations")
-          .insert({ attempt_id: a.id, type: "other", details: { source: "devtools_heuristic", at: Date.now() } });
+        void supabase.from("violations").insert({
+          attempt_id: a.id,
+          type: "other",
+          details: { source: "devtools_heuristic", at: Date.now() },
+        });
         toast.warning("Developer tools detected — this has been logged.");
       }
     });
@@ -507,15 +506,18 @@ function TestPage() {
       const stream = streamRef.current;
       if (!stream) return;
       const videoTracks = stream.getVideoTracks();
-      const allDead = videoTracks.length === 0 || videoTracks.every((t) => t.readyState === "ended" || t.muted);
+      const allDead =
+        videoTracks.length === 0 || videoTracks.every((t) => t.readyState === "ended" || t.muted);
       if (allDead) {
         cameraViolationCountRef.current += 1;
         const n = cameraViolationCountRef.current;
         const a = attemptRef.current;
         if (a && !submittedRef.current) {
-          void supabase
-            .from("violations")
-            .insert({ attempt_id: a.id, type: "other", details: { source: "camera_off", count: n, at: Date.now() } });
+          void supabase.from("violations").insert({
+            attempt_id: a.id,
+            type: "other",
+            details: { source: "camera_off", count: n, at: Date.now() },
+          });
           if (n >= CAMERA_VIOLATION_LIMIT) {
             toast.error("Camera disabled repeatedly — auto-submitting.");
             void supabase.rpc("force_zero_attempt", { _attempt_id: a.id, _reason: "camera_off" });
@@ -523,7 +525,9 @@ function TestPage() {
             setLocked(true);
             setSubmitted(true);
           } else {
-            toast.warning(`Camera appears off (${n}/${CAMERA_VIOLATION_LIMIT}). Please re-enable your camera.`);
+            toast.warning(
+              `Camera appears off (${n}/${CAMERA_VIOLATION_LIMIT}). Please re-enable your camera.`,
+            );
           }
         }
       }
@@ -705,16 +709,21 @@ function TestPage() {
     }
 
     // 2) Insert DB row so faculty's realtime subscription fires.
-    const { data: snapRow } = await supabase.from("attempt_snapshots").insert({
-      attempt_id: a.id,
-      storage_path: path,
-      ai_verdict: anomaly ?? null,
-    }).select().single();
+    const { data: snapRow } = await supabase
+      .from("attempt_snapshots")
+      .insert({
+        attempt_id: a.id,
+        storage_path: path,
+        ai_verdict: anomaly ?? null,
+      })
+      .select()
+      .single();
 
     if (snapRow) {
       // 3) Broadcast to proctoring channel for sub-second UI updates
       const { data: signed } = await supabase.storage
-        .from("viva-snapshots").createSignedUrl(path, 60);
+        .from("viva-snapshots")
+        .createSignedUrl(path, 60);
 
       if (signed?.signedUrl) {
         await supabase.channel("proctoring").send({
@@ -856,9 +865,7 @@ function TestPage() {
       const proctorConfig: ProctorConfig = {
         fps: Number(testRow?.proctor_fps ?? DEFAULT_PROCTOR_CONFIG.fps),
         resize: Number(testRow?.proctor_resize ?? DEFAULT_PROCTOR_CONFIG.resize),
-        confidence: Number(
-          testRow?.proctor_confidence ?? DEFAULT_PROCTOR_CONFIG.confidence,
-        ),
+        confidence: Number(testRow?.proctor_confidence ?? DEFAULT_PROCTOR_CONFIG.confidence),
       };
 
       // Use snapshot columns — these are RLS-readable by the student.
@@ -893,10 +900,13 @@ function TestPage() {
         return;
       }
 
-      const { error: upErr } = await supabase.from("attempts").update({
-        status: "in_progress",
-        started_at: new Date().toISOString(),
-      }).eq("id", attemptId);
+      const { error: upErr } = await supabase
+        .from("attempts")
+        .update({
+          status: "in_progress",
+          started_at: new Date().toISOString(),
+        })
+        .eq("id", attemptId);
       if (upErr) throw upErr;
 
       setAttempt({
@@ -960,9 +970,17 @@ function TestPage() {
 
   const toggleFullscreen = async () => {
     if (document.fullscreenElement) {
-      try { await document.exitFullscreen(); } catch (err) { console.error(err); }
+      try {
+        await document.exitFullscreen();
+      } catch (err) {
+        console.error(err);
+      }
     } else {
-      try { await document.documentElement.requestFullscreen(); } catch (err) { console.error(err); }
+      try {
+        await document.documentElement.requestFullscreen();
+      } catch (err) {
+        console.error(err);
+      }
     }
   };
 
@@ -1053,10 +1071,7 @@ function TestPage() {
       a.questions.forEach((q) => {
         const last = lastSavedRef.current.get(q.id) ?? q.savedAnswer;
         if (q.answer !== last) {
-          void supabase
-            .from("attempt_questions")
-            .update({ transcript: q.answer })
-            .eq("id", q.id);
+          void supabase.from("attempt_questions").update({ transcript: q.answer }).eq("id", q.id);
           lastSavedRef.current.set(q.id, q.answer);
         }
       });
@@ -1071,10 +1086,7 @@ function TestPage() {
     if (a) {
       const q = a.questions[idxRef.current];
       if (q && q.answer !== q.savedAnswer) {
-        void supabase
-          .from("attempt_questions")
-          .update({ transcript: q.answer })
-          .eq("id", q.id);
+        void supabase.from("attempt_questions").update({ transcript: q.answer }).eq("id", q.id);
         lastSavedRef.current.set(q.id, q.answer);
         // Optimistically update savedAnswer.
         setAttempt((cur) =>
@@ -1233,9 +1245,7 @@ function TestPage() {
             />
             {isApproved ? "Approved" : lobbyStatus === "waiting" ? "Waiting room" : lobbyStatus}
           </div>
-          <h2 className="font-display text-3xl font-semibold tracking-tight">
-            {queueTest.title}
-          </h2>
+          <h2 className="font-display text-3xl font-semibold tracking-tight">{queueTest.title}</h2>
           <p className="mt-2 text-muted-foreground">{queueTest.classroom_name}</p>
 
           <div className="mt-10">
@@ -1245,8 +1255,7 @@ function TestPage() {
                   You're approved
                 </div>
                 <p className="mt-3 text-sm text-muted-foreground">
-                  Faculty has approved you. Click <strong>Start Test</strong> when you're
-                  ready.
+                  Faculty has approved you. Click <strong>Start Test</strong> when you're ready.
                 </p>
               </>
             ) : (
@@ -1300,7 +1309,13 @@ function TestPage() {
               {!countdownActive && (
                 <button
                   onClick={() => void beginPreTest()}
-                  disabled={permState === "checking" || starting || !checks.camera || !checks.mic || !checks.fullscreen}
+                  disabled={
+                    permState === "checking" ||
+                    starting ||
+                    !checks.camera ||
+                    !checks.mic ||
+                    !checks.fullscreen
+                  }
                   className="w-full text-sm font-semibold px-5 py-3 rounded-xl bg-foreground text-primary-foreground hover:opacity-90 disabled:opacity-50"
                 >
                   {permState === "checking" ? "Checking permissions…" : "Start Test"}
@@ -1362,13 +1377,9 @@ function TestPage() {
               >
                 <div className="min-w-0">
                   <p className="text-xs text-muted-foreground">{t.classroom_name}</p>
-                  <h2 className="font-display text-xl font-semibold tracking-tight">
-                    {t.title}
-                  </h2>
+                  <h2 className="font-display text-xl font-semibold tracking-tight">{t.title}</h2>
                   {t.description && (
-                    <p className="text-sm text-muted-foreground mt-1 max-w-md">
-                      {t.description}
-                    </p>
+                    <p className="text-sm text-muted-foreground mt-1 max-w-md">{t.description}</p>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                     <span>{t.questions_per_student} viva questions</span>
@@ -1415,22 +1426,32 @@ function TestPage() {
             Test submitted successfully
           </h2>
           <p className="mt-2 text-muted-foreground">
-            Your answers have been recorded and are being evaluated. Results will be available once your faculty reviews and publishes them.
+            Your answers have been recorded and are being evaluated. Results will be available once
+            your faculty reviews and publishes them.
           </p>
           <div className="mt-8 max-w-md mx-auto">
             <div className="rounded-2xl bg-background border border-border p-8">
               <div className="mx-auto h-12 w-12 rounded-full bg-warning/15 text-warning-foreground flex items-center justify-center mb-4">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                  <path d="M12 6v6l4 2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  <path
+                    d="M12 6v6l4 2"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
                   <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
                 </svg>
               </div>
-              <div className="text-xs uppercase tracking-widest text-muted-foreground mb-1">Status</div>
+              <div className="text-xs uppercase tracking-widest text-muted-foreground mb-1">
+                Status
+              </div>
               <div className="font-display text-xl font-semibold tracking-tight">
                 Pending Faculty Review
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
-                Your faculty will review the AI evaluation and publish the final marks. Check back later.
+                Your faculty will review the AI evaluation and publish the final marks. Check back
+                later.
               </p>
             </div>
           </div>
@@ -1463,9 +1484,7 @@ function TestPage() {
             />
           </svg>
         </div>
-        <h2 className="font-display text-3xl font-semibold tracking-tight">
-          Attempt locked
-        </h2>
+        <h2 className="font-display text-3xl font-semibold tracking-tight">Attempt locked</h2>
         <p className="mt-2 text-muted-foreground">
           Your faculty denied the resume request. Please contact them.
         </p>
@@ -1575,9 +1594,7 @@ function TestPage() {
                     </span>
                   )}
                 </div>
-                <div className="text-xs text-muted-foreground">
-                  {currentQ.max_marks} marks
-                </div>
+                <div className="text-xs text-muted-foreground">{currentQ.max_marks} marks</div>
               </div>
 
               <h2 className="font-display text-xl md:text-2xl font-semibold tracking-tight leading-snug">
@@ -1587,9 +1604,7 @@ function TestPage() {
               {/* Answer textarea */}
               <div className="mt-6">
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    Your answer
-                  </label>
+                  <label className="text-xs font-medium text-muted-foreground">Your answer</label>
                   <div className="text-xs text-muted-foreground">
                     {currentQ.answer.trim().length} chars
                   </div>
@@ -1714,16 +1729,9 @@ function TestPage() {
           </div>
 
           <div className="rounded-2xl bg-background border border-border overflow-hidden">
-            <div className="px-4 py-2 text-xs font-medium border-b border-border">
-              You
-            </div>
+            <div className="px-4 py-2 text-xs font-medium border-b border-border">You</div>
             <div className="relative aspect-video bg-black">
-              <video
-                ref={videoRef}
-                muted
-                playsInline
-                className="w-full h-full object-cover"
-              />
+              <video ref={videoRef} muted playsInline className="w-full h-full object-cover" />
               <AnimatePresence>
                 {proctorAlert && (
                   <motion.div

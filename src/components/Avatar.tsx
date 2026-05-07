@@ -47,14 +47,7 @@ interface AvatarProps {
  * Initials avatar with a deterministic gradient — zero-cost, always available.
  * Falls back to `src` when provided.
  */
-export function Avatar({
-  name,
-  email,
-  src,
-  size = 36,
-  className = "",
-  ring = false,
-}: AvatarProps) {
+export function Avatar({ name, email, src, size = 36, className = "", ring = false }: AvatarProps) {
   const display = name?.trim() || email?.split("@")[0] || "—";
   const seed = email || display;
   const gradient = useMemo(() => gradientFor(seed), [seed]);

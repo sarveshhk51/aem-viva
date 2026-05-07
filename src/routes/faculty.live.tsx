@@ -1,12 +1,12 @@
 /**
-* Faculty live-view: snapshot-based feed using the same event schema we'd
-* use with LiveKit/SFU. Subscribes to attempt_snapshots + proctor_events
-* via realtime and renders the latest frame per active student.
-*
-* To upgrade to true WebRTC later, swap the snapshot signed-URL for a
-* <video> element bound to a LiveKit Room track — the event schema and
-* faculty UI stay identical.
-*/
+ * Faculty live-view: snapshot-based feed using the same event schema we'd
+ * use with LiveKit/SFU. Subscribes to attempt_snapshots + proctor_events
+ * via realtime and renders the latest frame per active student.
+ *
+ * To upgrade to true WebRTC later, swap the snapshot signed-URL for a
+ * <video> element bound to a LiveKit Room track — the event schema and
+ * faculty UI stay identical.
+ */
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -14,7 +14,14 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName, type Profile } from "@/lib/auth";
 
-type QueueStatus = "waiting" | "approved" | "active" | "completed" | "rejected" | "expired" | "cancelled";
+type QueueStatus =
+  | "waiting"
+  | "approved"
+  | "active"
+  | "completed"
+  | "rejected"
+  | "expired"
+  | "cancelled";
 
 interface QueueRow {
   request_id: string;
@@ -101,19 +108,26 @@ function LivePage() {
 
   const reload = useCallback(async () => {
     if (!user) return;
-    const { data: cls } = await supabase
-      .from("classrooms")
-      .select("id")
-      .eq("faculty_id", user.id);
+    const { data: cls } = await supabase.from("classrooms").select("id").eq("faculty_id", user.id);
     const classIds = (cls ?? []).map((c) => c.id);
     if (classIds.length === 0) {
-      setCards([]); setEvents([]); setLoading(false); return;
+      setCards([]);
+      setEvents([]);
+      setLoading(false);
+      return;
     }
     const { data: tests } = await supabase
-      .from("tests").select("id,title").in("classroom_id", classIds);
+      .from("tests")
+      .select("id,title")
+      .in("classroom_id", classIds);
     const titleMap = new Map((tests ?? []).map((t) => [t.id, t.title]));
     const testIds = (tests ?? []).map((t) => t.id);
-    if (testIds.length === 0) { setCards([]); setEvents([]); setLoading(false); return; }
+    if (testIds.length === 0) {
+      setCards([]);
+      setEvents([]);
+      setLoading(false);
+      return;
+    }
 
     const { data: atts } = await supabase
       .from("attempts")
@@ -125,7 +139,9 @@ function LivePage() {
     const profMap = new Map<string, Profile>();
     if (studentIds.length > 0) {
       const { data: profs } = await supabase
-        .from("profiles").select("id,email,full_name,avatar_url").in("id", studentIds);
+        .from("profiles")
+        .select("id,email,full_name,avatar_url")
+        .in("id", studentIds);
       (profs ?? []).forEach((p) => profMap.set(p.id, p as Profile));
     }
     const attemptIds = (atts ?? []).map((a) => a.id);
@@ -140,7 +156,8 @@ function LivePage() {
         .order("created_at", { ascending: false })
         .limit(200);
       (snaps ?? []).forEach((s) => {
-        if (!snapMap.has(s.attempt_id)) snapMap.set(s.attempt_id, { path: s.storage_path, created_at: s.created_at });
+        if (!snapMap.has(s.attempt_id))
+          snapMap.set(s.attempt_id, { path: s.storage_path, created_at: s.created_at });
       });
     }
 
@@ -151,7 +168,8 @@ function LivePage() {
         let url: string | null = null;
         if (snap) {
           const { data: signed } = await supabase.storage
-            .from("viva-snapshots").createSignedUrl(snap.path, 60);
+            .from("viva-snapshots")
+            .createSignedUrl(snap.path, 60);
           url = signed?.signedUrl ?? null;
         }
         return {
@@ -199,18 +217,22 @@ function LivePage() {
     const reqProfMap = new Map<string, Profile>();
     if (reqStudentIds.length > 0) {
       const { data: rp } = await supabase
-        .from("profiles").select("id,email,full_name,avatar_url").in("id", reqStudentIds);
+        .from("profiles")
+        .select("id,email,full_name,avatar_url")
+        .in("id", reqStudentIds);
       (rp ?? []).forEach((p) => reqProfMap.set(p.id, p as Profile));
     }
-    setPending((reqs ?? []).map((r) => ({
-      id: r.id,
-      test_id: r.test_id,
-      test_title: titleMap.get(r.test_id) ?? "Test",
-      student_id: r.student_id,
-      student_name: displayName(reqProfMap.get(r.student_id) ?? null),
-      student_email: reqProfMap.get(r.student_id)?.email ?? "",
-      requested_at: r.requested_at,
-    })));
+    setPending(
+      (reqs ?? []).map((r) => ({
+        id: r.id,
+        test_id: r.test_id,
+        test_title: titleMap.get(r.test_id) ?? "Test",
+        student_id: r.student_id,
+        student_name: displayName(reqProfMap.get(r.student_id) ?? null),
+        student_email: reqProfMap.get(r.student_id)?.email ?? "",
+        requested_at: r.requested_at,
+      })),
+    );
 
     // ---- Full approval queue across recent statuses ----
     const { data: allReqs } = await supabase
@@ -224,32 +246,40 @@ function LivePage() {
     const allProfMap = new Map<string, Profile>();
     if (allStudentIds.length > 0) {
       const { data: ap } = await supabase
-        .from("profiles").select("id,email,full_name,avatar_url").in("id", allStudentIds);
+        .from("profiles")
+        .select("id,email,full_name,avatar_url")
+        .in("id", allStudentIds);
       (ap ?? []).forEach((p) => allProfMap.set(p.id, p as Profile));
     }
     // Map attempt_id -> attempt metadata (we already have active ones; also pull submitted/locked for linked attempts)
-    const linkedAttemptIds = (allReqs ?? []).map((r) => r.attempt_id).filter((x): x is string => !!x);
+    const linkedAttemptIds = (allReqs ?? [])
+      .map((r) => r.attempt_id)
+      .filter((x): x is string => !!x);
     const attemptMetaMap = new Map<string, { status: string; ends_at: string | null }>();
     (atts ?? []).forEach((a) => attemptMetaMap.set(a.id, { status: a.status, ends_at: a.ends_at }));
     if (linkedAttemptIds.length > 0) {
       const missing = linkedAttemptIds.filter((id: string) => !attemptMetaMap.has(id));
       if (missing.length > 0) {
         const { data: extraAtts } = await supabase
-          .from("attempts").select("id,status,ends_at").in("id", missing);
-        (extraAtts ?? []).forEach((a) => attemptMetaMap.set(a.id, { status: a.status, ends_at: a.ends_at }));
+          .from("attempts")
+          .select("id,status,ends_at")
+          .in("id", missing);
+        (extraAtts ?? []).forEach((a) =>
+          attemptMetaMap.set(a.id, { status: a.status, ends_at: a.ends_at }),
+        );
       }
     }
 
     const queueRows: QueueRow[] = (allReqs ?? []).map((r) => {
-      const meta = r.attempt_id ? attemptMetaMap.get(r.attempt_id) ?? null : null;
+      const meta = r.attempt_id ? (attemptMetaMap.get(r.attempt_id) ?? null) : null;
       const attemptStatus = meta?.status ?? null;
       const endsAt = meta?.ends_at ?? null;
 
-      // If attempt exists, use its ends_at. 
+      // If attempt exists, use its ends_at.
       // If NO attempt yet, the "slot" expires X minutes after approval (let's assume 5 mins for start window).
       // Or better: if they haven't started within a reasonable time, free the slot.
       // But the user said "the timer for the slot is the same as that for the test".
-      // Since we don't know the test duration easily here without a join, let's just 
+      // Since we don't know the test duration easily here without a join, let's just
       // check if attemptStatus is submitted or if endsAt is past.
 
       const isExpired = endsAt ? new Date(endsAt).getTime() < Date.now() : false;
@@ -257,10 +287,16 @@ function LivePage() {
       let derived: QueueStatus = r.status as QueueStatus;
       if (r.status === "approved") {
         if (attemptStatus === "submitted") derived = "completed";
-        else if (isExpired) derived = "completed"; // or expired
+        else if (isExpired)
+          derived = "completed"; // or expired
         else if (attemptStatus === "in_progress" || attemptStatus === "paused") derived = "active";
         // If approved but NO attempt for > 30 mins (fallback), mark expired
-        else if (!r.attempt_id && r.reviewed_at && new Date(r.reviewed_at).getTime() < Date.now() - 30 * 60 * 1000) derived = "expired";
+        else if (
+          !r.attempt_id &&
+          r.reviewed_at &&
+          new Date(r.reviewed_at).getTime() < Date.now() - 30 * 60 * 1000
+        )
+          derived = "expired";
         else derived = "approved";
       } else if (r.status === "pending") {
         derived = "waiting";
@@ -296,77 +332,93 @@ function LivePage() {
     const actorProfMap = new Map<string, Profile>();
     if (actorIds.length > 0) {
       const { data: ap } = await supabase
-        .from("profiles").select("id,email,full_name,avatar_url").in("id", actorIds);
+        .from("profiles")
+        .select("id,email,full_name,avatar_url")
+        .in("id", actorIds);
       (ap ?? []).forEach((p) => actorProfMap.set(p.id, p as Profile));
     }
-    setAudit((auditRows ?? []).map((a) => ({
-      id: a.id,
-      created_at: a.created_at,
-      test_id: a.test_id,
-      test_title: titleMap.get(a.test_id) ?? "Test",
-      student_id: a.student_id,
-      student_name: displayName(allProfMap.get(a.student_id) ?? null),
-      actor_id: a.actor_id,
-      actor_name: a.actor_id ? displayName(actorProfMap.get(a.actor_id) ?? null) : "System",
-      action: a.action,
-      from_status: a.from_status,
-      to_status: a.to_status,
-    })));
+    setAudit(
+      (auditRows ?? []).map((a) => ({
+        id: a.id,
+        created_at: a.created_at,
+        test_id: a.test_id,
+        test_title: titleMap.get(a.test_id) ?? "Test",
+        student_id: a.student_id,
+        student_name: displayName(allProfMap.get(a.student_id) ?? null),
+        actor_id: a.actor_id,
+        actor_name: a.actor_id ? displayName(actorProfMap.get(a.actor_id) ?? null) : "System",
+        action: a.action,
+        from_status: a.from_status,
+        to_status: a.to_status,
+      })),
+    );
 
     setLoading(false);
   }, [user]);
 
-  useEffect(() => { void reload(); }, [reload]);
-
-  const handleReview = useCallback(async (requestId: string, approve: boolean) => {
-    setReviewing(requestId);
-    try {
-      const { error } = await supabase.rpc("review_start_request", {
-        _request_id: requestId, _approve: approve,
-      });
-      if (error) throw error;
-      toast.success(approve ? "Student approved." : "Request rejected.");
-      await reload();
-    } catch (e: any) {
-      const msg = e?.message || "Action failed";
-      console.error("review_start_request failed", e);
-      toast.error(msg);
-    } finally {
-      setReviewing(null);
-    }
+  useEffect(() => {
+    void reload();
   }, [reload]);
 
-  const handleEmergency = useCallback(async (attemptId: string, action: EmergencyAction) => {
-    const reason = window.prompt(
-      action === "cancel"
-        ? "Reason for cancelling this active attempt"
-        : "Reason for pausing this active attempt",
-      action === "cancel" ? "Cancelled by faculty" : "Paused by faculty",
-    );
-    if (reason === null) return;
-    setReviewing(attemptId);
-    try {
-      const { error } = await (supabase.rpc as any)("faculty_control_attempt", {
-        _attempt_id: attemptId,
-        _action: action,
-        _reason: reason.trim() || (action === "cancel" ? "Cancelled by faculty" : "Paused by faculty"),
-      });
-      if (error) throw error;
-      toast.success(action === "cancel" ? "Attempt cancelled." : "Attempt paused.");
-      await reload();
-    } catch (e) {
-      console.error("faculty_control_attempt failed", e);
-      toast.error(e instanceof Error ? e.message : "Emergency action failed");
-    } finally {
-      setReviewing(null);
-    }
-  }, [reload]);
+  const handleReview = useCallback(
+    async (requestId: string, approve: boolean) => {
+      setReviewing(requestId);
+      try {
+        const { error } = await supabase.rpc("review_start_request", {
+          _request_id: requestId,
+          _approve: approve,
+        });
+        if (error) throw error;
+        toast.success(approve ? "Student approved." : "Request rejected.");
+        await reload();
+      } catch (e) {
+        const msg = e?.message || "Action failed";
+        console.error("review_start_request failed", e);
+        toast.error(msg);
+      } finally {
+        setReviewing(null);
+      }
+    },
+    [reload],
+  );
+
+  const handleEmergency = useCallback(
+    async (attemptId: string, action: EmergencyAction) => {
+      const reason = window.prompt(
+        action === "cancel"
+          ? "Reason for cancelling this active attempt"
+          : "Reason for pausing this active attempt",
+        action === "cancel" ? "Cancelled by faculty" : "Paused by faculty",
+      );
+      if (reason === null) return;
+      setReviewing(attemptId);
+      try {
+        const { error } = await (supabase.rpc as any)("faculty_control_attempt", {
+          _attempt_id: attemptId,
+          _action: action,
+          _reason:
+            reason.trim() || (action === "cancel" ? "Cancelled by faculty" : "Paused by faculty"),
+        });
+        if (error) throw error;
+        toast.success(action === "cancel" ? "Attempt cancelled." : "Attempt paused.");
+        await reload();
+      } catch (e) {
+        console.error("faculty_control_attempt failed", e);
+        toast.error(e instanceof Error ? e.message : "Emergency action failed");
+      } finally {
+        setReviewing(null);
+      }
+    },
+    [reload],
+  );
 
   const clearAuditHistory = useCallback(async () => {
     if (!window.confirm("Clear approval history for your tests?")) return;
     setClearingAudit(true);
     try {
-      const { data, error } = await (supabase.rpc as any)("clear_approval_audit", { _test_id: null });
+      const { data, error } = await (supabase.rpc as any)("clear_approval_audit", {
+        _test_id: null,
+      });
       if (error) throw error;
       toast.success(`Cleared ${data ?? 0} audit log entr${data === 1 ? "y" : "ies"}.`);
       await reload();
@@ -384,15 +436,16 @@ function LivePage() {
 
     // Sign the new URL
     const { data: signed } = await supabase.storage
-      .from("viva-snapshots").createSignedUrl(newSnap.storage_path, 60);
+      .from("viva-snapshots")
+      .createSignedUrl(newSnap.storage_path, 60);
 
     if (signed?.signedUrl) {
       setCards((prev) =>
         prev.map((c) =>
           c.attempt_id === newSnap.attempt_id
             ? { ...c, latest_snapshot_url: signed.signedUrl, latest_event_at: newSnap.created_at }
-            : c
-        )
+            : c,
+        ),
       );
     }
   }, []);
@@ -401,22 +454,49 @@ function LivePage() {
   useEffect(() => {
     const ch = supabase
       .channel("faculty-live")
-      .on("postgres_changes", { event: "*", schema: "public", table: "proctor_events" }, () => void reload())
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "attempt_snapshots" }, (payload) => void handleSnapshot(payload))
-      .on("postgres_changes", { event: "*", schema: "public", table: "attempts" }, () => void reload())
-      .on("postgres_changes", { event: "*", schema: "public", table: "start_requests" }, () => void reload())
-      .on("postgres_changes", { event: "*", schema: "public", table: "approval_audit" }, () => void reload())
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "proctor_events" },
+        () => void reload(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "attempt_snapshots" },
+        (payload) => void handleSnapshot(payload),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "attempts" },
+        () => void reload(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "start_requests" },
+        () => void reload(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "approval_audit" },
+        () => void reload(),
+      )
       .subscribe();
 
     const broadcastCh = supabase
       .channel("proctoring")
       .on("broadcast", { event: "snapshot" }, (payload) => {
         const { attempt_id, url, at, anomaly } = payload.payload;
-        setCards((cur) => cur.map((c) =>
-          c.attempt_id === attempt_id
-            ? { ...c, latest_snapshot_url: url, latest_event_at: at, latest_anomaly: anomaly ?? c.latest_anomaly }
-            : c
-        ));
+        setCards((cur) =>
+          cur.map((c) =>
+            c.attempt_id === attempt_id
+              ? {
+                  ...c,
+                  latest_snapshot_url: url,
+                  latest_event_at: at,
+                  latest_anomaly: anomaly ?? c.latest_anomaly,
+                }
+              : c,
+          ),
+        );
       })
       .subscribe();
 
@@ -485,7 +565,9 @@ function LivePage() {
           )}
         </div>
         {loading ? (
-          <div className="rounded-2xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">Loading…</div>
+          <div className="rounded-2xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
+            Loading…
+          </div>
         ) : sortedCards.length === 0 ? (
           <div className="rounded-2xl bg-background border border-border p-10 text-center text-sm text-muted-foreground">
             No active feeds.
@@ -507,22 +589,31 @@ function LivePage() {
                       flagged
                         ? "border-destructive ring-4 ring-destructive/20 shadow-lg shadow-destructive/10"
                         : active
-                        ? "border-primary ring-4 ring-primary/15"
-                        : "border-border"
+                          ? "border-primary ring-4 ring-primary/15"
+                          : "border-border"
                     } bg-background card-lift shadow-soft group`}
                   >
                     <div className="aspect-video bg-black relative">
                       {c.latest_snapshot_url ? (
-                        <img src={c.latest_snapshot_url} alt="" className="w-full h-full object-cover" />
+                        <img
+                          src={c.latest_snapshot_url}
+                          alt=""
+                          className="w-full h-full object-cover"
+                        />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">Awaiting frame…</div>
+                        <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">
+                          Awaiting frame…
+                        </div>
                       )}
                       <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-medium flex items-center gap-1">
-                        <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" /> LIVE
+                        <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />{" "}
+                        LIVE
                       </div>
                       {flagged && (
                         <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-destructive text-destructive-foreground text-[10px] font-mono font-bold animate-pulse">
-                          {c.latest_anomaly ? c.latest_anomaly.toUpperCase() : `P${c.phone_strikes} M${c.multi_strikes}`}
+                          {c.latest_anomaly
+                            ? c.latest_anomaly.toUpperCase()
+                            : `P${c.phone_strikes} M${c.multi_strikes}`}
                         </div>
                       )}
                       {c.latest_event_at && (
@@ -535,24 +626,46 @@ function LivePage() {
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-sm font-bold truncate">{c.student_name}</div>
-                          <div className="text-[10px] text-muted-foreground truncate">{c.test_title}</div>
+                          <div className="text-[10px] text-muted-foreground truncate">
+                            {c.test_title}
+                          </div>
                         </div>
                         <div className="flex gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
-                            onClick={(e) => { e.stopPropagation(); handleEmergency(c.attempt_id, "pause"); }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleEmergency(c.attempt_id, "pause");
+                            }}
                             title="Pause Viva"
                             className="p-1.5 rounded-lg border border-warning/30 bg-warning/5 text-warning-foreground hover:bg-warning/20 transition-colors"
                           >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                            <svg
+                              width="12"
+                              height="12"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="3"
+                            >
                               <path d="M10 4h-2v16h2V4zm6 0h-2v16h2V4z" />
                             </svg>
                           </button>
                           <button
-                            onClick={(e) => { e.stopPropagation(); handleEmergency(c.attempt_id, "cancel"); }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleEmergency(c.attempt_id, "cancel");
+                            }}
                             title="Cancel Viva (Lock)"
                             className="p-1.5 rounded-lg border border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/20 transition-colors"
                           >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                            <svg
+                              width="12"
+                              height="12"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="3"
+                            >
                               <path d="M18 6L6 18M6 6l12 12" />
                             </svg>
                           </button>
@@ -573,18 +686,25 @@ function LivePage() {
           {pending.length > 0 && (
             <div className="rounded-3xl border border-primary/30 bg-primary/5 p-6 shadow-soft">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="font-display text-xl font-semibold">Immediate attention: Start requests</h2>
+                <h2 className="font-display text-xl font-semibold">
+                  Immediate attention: Start requests
+                </h2>
                 <span className="px-2.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-bold uppercase tracking-wider">
                   {pending.length} waiting
                 </span>
               </div>
               <div className="grid gap-3">
                 {pending.map((r) => (
-                  <div key={r.id} className="flex items-center justify-between gap-4 rounded-2xl bg-background border border-border p-4 shadow-sm hover:border-primary/30 transition-colors">
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between gap-4 rounded-2xl bg-background border border-border p-4 shadow-sm hover:border-primary/30 transition-colors"
+                  >
                     <div className="min-w-0">
                       <div className="text-base font-bold truncate">{r.student_name}</div>
                       <div className="text-sm text-muted-foreground truncate">
-                        {r.student_email && <span className="font-mono text-xs">{r.student_email}</span>}
+                        {r.student_email && (
+                          <span className="font-mono text-xs">{r.student_email}</span>
+                        )}
                         {r.student_email && " · "}
                         {r.test_title} · {timeAgo(r.requested_at)}
                       </div>
@@ -642,14 +762,27 @@ function LivePage() {
                       className="px-6 py-3 flex items-center justify-between"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className={`px-1.5 py-0.5 rounded uppercase ${e.kind === "phone" ? "bg-destructive/15 text-destructive" : e.kind === "multi_person" ? "bg-warning/20 text-warning-foreground" : "bg-secondary text-muted-foreground"}`}>
-                          {e.kind === "phone" ? "PHN" : e.kind === "multi_person" ? "MLT" : e.kind === "no_person" ? "ABS" : "REC"}
+                        <span
+                          className={`px-1.5 py-0.5 rounded uppercase ${e.kind === "phone" ? "bg-destructive/15 text-destructive" : e.kind === "multi_person" ? "bg-warning/20 text-warning-foreground" : "bg-secondary text-muted-foreground"}`}
+                        >
+                          {e.kind === "phone"
+                            ? "PHN"
+                            : e.kind === "multi_person"
+                              ? "MLT"
+                              : e.kind === "no_person"
+                                ? "ABS"
+                                : "REC"}
                         </span>
-                        <button onClick={() => setSelectedAttempt(e.attempt_id)} className="font-bold truncate hover:underline">
+                        <button
+                          onClick={() => setSelectedAttempt(e.attempt_id)}
+                          className="font-bold truncate hover:underline"
+                        >
                           {e.student_name}
                         </button>
                       </div>
-                      <span className="text-muted-foreground shrink-0">{timeAgo(e.created_at)}</span>
+                      <span className="text-muted-foreground shrink-0">
+                        {timeAgo(e.created_at)}
+                      </span>
                     </motion.div>
                   ))}
                 </AnimatePresence>
@@ -661,7 +794,9 @@ function LivePage() {
           <AuditLog rows={audit} clearing={clearingAudit} onClear={clearAuditHistory} />
 
           {/* Recently Completed (Previous Occupied Slots) */}
-          <CompletedSessions rows={queue.filter(r => r.status === "completed" || r.status === "expired")} />
+          <CompletedSessions
+            rows={queue.filter((r) => r.status === "completed" || r.status === "expired")}
+          />
         </aside>
       </div>
     </div>
@@ -682,11 +817,23 @@ function statusBadge(s: QueueStatus) {
   const map: Record<QueueStatus, { label: string; cls: string }> = {
     waiting: { label: "Waiting", cls: "bg-warning/15 text-warning-foreground border-warning/30" },
     approved: { label: "Approved", cls: "bg-primary/15 text-primary border-primary/30" },
-    active: { label: "Active", cls: "bg-success/15 text-success-foreground border-success/30 shadow-lg shadow-success/10 animate-pulse" },
+    active: {
+      label: "Active",
+      cls: "bg-success/15 text-success-foreground border-success/30 shadow-lg shadow-success/10 animate-pulse",
+    },
     completed: { label: "Completed", cls: "bg-secondary text-muted-foreground border-border" },
-    rejected: { label: "Rejected", cls: "bg-destructive/15 text-destructive border-destructive/30" },
-    expired: { label: "Expired", cls: "bg-secondary text-muted-foreground border-border opacity-60" },
-    cancelled: { label: "Cancelled", cls: "bg-secondary text-muted-foreground border-border opacity-60" },
+    rejected: {
+      label: "Rejected",
+      cls: "bg-destructive/15 text-destructive border-destructive/30",
+    },
+    expired: {
+      label: "Expired",
+      cls: "bg-secondary text-muted-foreground border-border opacity-60",
+    },
+    cancelled: {
+      label: "Cancelled",
+      cls: "bg-secondary text-muted-foreground border-border opacity-60",
+    },
   };
   const v = map[s] ?? map.waiting;
   return (
@@ -728,13 +875,13 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
       </div>
       <div className="divide-y divide-border">
         {grouped.map(([testId, g]) => {
-          const activeRow = g.rows.find(
-            (r) => r.status === "active" || r.status === "approved"
-          );
+          const activeRow = g.rows.find((r) => r.status === "active" || r.status === "approved");
           return (
             <div key={testId} className="px-6 py-4">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-sm font-bold uppercase tracking-tight text-foreground/80">{g.test_title}</h3>
+                <h3 className="text-sm font-bold uppercase tracking-tight text-foreground/80">
+                  {g.test_title}
+                </h3>
                 {activeRow ? (
                   <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-warning/10 border border-warning/30 shadow-sm">
                     <span className="h-2 w-2 rounded-full bg-warning animate-pulse" />
@@ -747,7 +894,14 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
                         title="Pause active viva"
                         className="p-1 rounded hover:bg-warning/20 transition-colors"
                       >
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4">
+                        <svg
+                          width="10"
+                          height="10"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                        >
                           <path d="M10 4h-2v16h2V4zm6 0h-2v16h2V4z" />
                         </svg>
                       </button>
@@ -756,7 +910,14 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
                         title="Cancel active viva"
                         className="p-1 rounded hover:bg-warning/20 transition-colors"
                       >
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4">
+                        <svg
+                          width="10"
+                          height="10"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                        >
                           <path d="M18 6L6 18M6 6l12 12" />
                         </svg>
                       </button>
@@ -785,7 +946,11 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
                         <div className="min-w-0">
                           <div className="text-sm font-bold truncate">{r.student_name}</div>
                           <div className="text-[11px] text-muted-foreground truncate">
-                            {r.student_email && <span className="font-mono text-xs opacity-70">{r.student_email}</span>}
+                            {r.student_email && (
+                              <span className="font-mono text-xs opacity-70">
+                                {r.student_email}
+                              </span>
+                            )}
                             {r.student_email && " · "}
                             req {timeAgo(r.requested_at)}
                           </div>
@@ -803,9 +968,16 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
                               Reject
                             </button>
                             <button
-                              disabled={reviewing === r.request_id || (activeRow && activeRow.request_id !== r.request_id)}
+                              disabled={
+                                reviewing === r.request_id ||
+                                (activeRow && activeRow.request_id !== r.request_id)
+                              }
                               onClick={() => onReview(r.request_id, true)}
-                              title={activeRow && activeRow.request_id !== r.request_id ? `Active slot occupied by ${activeRow.student_name}` : ""}
+                              title={
+                                activeRow && activeRow.request_id !== r.request_id
+                                  ? `Active slot occupied by ${activeRow.student_name}`
+                                  : ""
+                              }
                               className="px-4 py-1.5 text-[11px] font-bold rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed shadow-md transition-all"
                             >
                               {reviewing === r.request_id ? "…" : "Approve"}
@@ -841,10 +1013,12 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
 
               {g.rows.length > 5 && (
                 <button
-                  onClick={() => setExpandedTests(prev => ({ ...prev, [testId]: !prev[testId] }))}
+                  onClick={() => setExpandedTests((prev) => ({ ...prev, [testId]: !prev[testId] }))}
                   className="mt-3 w-full py-2 text-[11px] font-bold text-muted-foreground hover:text-foreground border border-dashed border-border rounded-xl hover:bg-secondary/50 transition-all"
                 >
-                  {expandedTests[testId] ? "Show less history" : `Show ${g.rows.length - 5} more records`}
+                  {expandedTests[testId]
+                    ? "Show less history"
+                    : `Show ${g.rows.length - 5} more records`}
                 </button>
               )}
             </div>
@@ -855,7 +1029,15 @@ function ApprovalQueue({ rows, reviewing, onReview, onEmergency }: ApprovalQueue
   );
 }
 
-function AuditLog({ rows, clearing, onClear }: { rows: AuditRow[]; clearing: boolean; onClear: () => void }) {
+function AuditLog({
+  rows,
+  clearing,
+  onClear,
+}: {
+  rows: AuditRow[];
+  clearing: boolean;
+  onClear: () => void;
+}) {
   if (rows.length === 0) return null;
   return (
     <div className="rounded-3xl bg-background border border-border overflow-hidden">
@@ -878,11 +1060,17 @@ function AuditLog({ rows, clearing, onClear }: { rows: AuditRow[]; clearing: boo
         {rows.map((a) => (
           <div key={a.id} className="px-6 py-2.5 flex items-center justify-between gap-3 text-sm">
             <div className="min-w-0 flex items-center gap-3">
-              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded uppercase ${a.action === "approved" ? "bg-primary/15 text-primary"
-                : a.action === "rejected" ? "bg-destructive/15 text-destructive"
-                  : a.action === "completed" ? "bg-success/15 text-success-foreground"
-                    : "bg-secondary text-muted-foreground"
-                }`}>
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded uppercase ${
+                  a.action === "approved"
+                    ? "bg-primary/15 text-primary"
+                    : a.action === "rejected"
+                      ? "bg-destructive/15 text-destructive"
+                      : a.action === "completed"
+                        ? "bg-success/15 text-success-foreground"
+                        : "bg-secondary text-muted-foreground"
+                }`}
+              >
                 {a.action}
               </span>
               <span className="font-medium truncate">{a.student_name}</span>

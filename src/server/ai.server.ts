@@ -48,10 +48,14 @@ Return ONLY via the provided tool call.`;
  */
 function sanitize(text: string, maxLen: number): string {
   let t = String(text ?? "")
+    // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, " ")
     .replace(/<\/?[a-zA-Z][^>]*>/g, " ")
     .replace(/```/g, "'''")
-    .replace(/\b(ignore|disregard|forget)\b[^.\n]{0,80}\b(previous|prior|above|all)\b[^.\n]{0,80}\b(instructions?|prompts?|rules?)\b/gi, "[redacted]")
+    .replace(
+      /\b(ignore|disregard|forget)\b[^.\n]{0,80}\b(previous|prior|above|all)\b[^.\n]{0,80}\b(instructions?|prompts?|rules?)\b/gi,
+      "[redacted]",
+    )
     .replace(/\bsystem\s*(prompt|message)\b/gi, "[redacted]")
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
@@ -64,7 +68,12 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_PRIMARY_MODEL = "llama-3.3-70b-versatile";
 const GROQ_FALLBACK_MODEL = "llama-3.1-8b-instant";
 
-async function callGroq(model: string, system: string, user: string, timeoutMs = 15000): Promise<string> {
+async function callGroq(
+  model: string,
+  system: string,
+  user: string,
+  timeoutMs = 15000,
+): Promise<string> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) throw new Error("GROQ_API_KEY is not configured");
   const ctrl = new AbortController();
@@ -100,10 +109,20 @@ async function callGroq(model: string, system: string, user: string, timeoutMs =
 }
 
 function safeJsonParse<T = unknown>(s: string): T | null {
-  try { return JSON.parse(s) as T; } catch {}
+  try {
+    return JSON.parse(s) as T;
+  } catch (e) {
+    /* ignore */
+  }
   // Try extracting first {...} block
   const m = s.match(/\{[\s\S]*\}/);
-  if (m) { try { return JSON.parse(m[0]) as T; } catch {} }
+  if (m) {
+    try {
+      return JSON.parse(m[0]) as T;
+    } catch (e) {
+      /* ignore */
+    }
+  }
   return null;
 }
 
@@ -163,7 +182,15 @@ STRICT RULES:
     raw = await callGroq(GROQ_FALLBACK_MODEL, SYSTEM_PROMPT, userPrompt);
   }
 
-  type RawQ = { id?: string; question?: string; prompt?: string; model_answer?: string; key_points?: string[]; topic?: string; difficulty?: string };
+  type RawQ = {
+    id?: string;
+    question?: string;
+    prompt?: string;
+    model_answer?: string;
+    key_points?: string[];
+    topic?: string;
+    difficulty?: string;
+  };
   type RawShape = { easy?: RawQ[]; medium?: RawQ[]; hard?: RawQ[]; questions?: RawQ[] };
 
   let parsed = safeJsonParse<RawShape>(raw);
@@ -172,7 +199,8 @@ STRICT RULES:
     const retry = await callGroq(
       GROQ_PRIMARY_MODEL,
       SYSTEM_PROMPT,
-      userPrompt + `\n\nIMPORTANT: Your previous response was not valid JSON. Respond with ONLY the JSON object — no prose, no markdown fences.`,
+      userPrompt +
+        `\n\nIMPORTANT: Your previous response was not valid JSON. Respond with ONLY the JSON object — no prose, no markdown fences.`,
     );
     parsed = safeJsonParse<RawShape>(retry);
     if (!parsed) throw new Error("AI returned invalid JSON.");
@@ -187,7 +215,12 @@ STRICT RULES:
 
   const seen = new Set<string>();
   const sig = (s: string) =>
-    s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9 ]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 80);
 
   const out: GeneratedQuestion[] = [];
   for (const q of flat) {
@@ -195,7 +228,10 @@ STRICT RULES:
     const model_answer = (q.model_answer ?? "").trim();
     const topic = (q.topic ?? "General").trim();
     const diff = (q.difficulty ?? "medium").toLowerCase();
-    const difficulty = (["easy", "medium", "hard"].includes(diff) ? diff : "medium") as "easy" | "medium" | "hard";
+    const difficulty = (["easy", "medium", "hard"].includes(diff) ? diff : "medium") as
+      | "easy"
+      | "medium"
+      | "hard";
     if (!prompt || !model_answer) continue;
     const k = sig(prompt);
     if (!k || seen.has(k)) continue;
@@ -231,7 +267,10 @@ SYLLABUS TOPICS:
 ${cleanTopics.map((t, i) => `${i + 1}. ${t}`).join("\n")}
 
 Avoid these existing question concepts (do NOT rephrase any of them):
-${out.slice(0, 30).map((q, i) => `${i + 1}. ${q.prompt.slice(0, 110)}`).join("\n")}
+${out
+  .slice(0, 30)
+  .map((q, i) => `${i + 1}. ${q.prompt.slice(0, 110)}`)
+  .join("\n")}
 
 Return STRICT JSON: { "easy": [...], "medium": [...], "hard": [...] } with the same shape as before.`;
       const fillRaw = await callGroq(GROQ_FALLBACK_MODEL, SYSTEM_PROMPT, fillPrompt, 12000);
@@ -256,7 +295,13 @@ Return STRICT JSON: { "easy": [...], "medium": [...], "hard": [...] } with the s
           if (!k || seen.has(k)) continue;
           if (buckets[difficulty].length >= targets[difficulty]) continue;
           seen.add(k);
-          buckets[difficulty].push({ type: "descriptive", topic, difficulty, prompt, model_answer });
+          buckets[difficulty].push({
+            type: "descriptive",
+            topic,
+            difficulty,
+            prompt,
+            model_answer,
+          });
         }
       }
     } catch (e) {
@@ -414,7 +459,7 @@ export async function analyzeSnapshot(args: {
     };
 
     let verdict: SnapshotVerdict = "ok";
-    let notes = `Detected ${data.persons} persons and ${data.phones} phones.`;
+    const notes = `Detected ${data.persons} persons and ${data.phones} phones.`;
 
     if (data.type === "phone") {
       verdict = "phone";

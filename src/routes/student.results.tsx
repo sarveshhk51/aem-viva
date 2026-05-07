@@ -53,7 +53,14 @@ function ResultsPage() {
           .from("tests")
           .select("id,title,classroom_id,results_published_at")
           .in("id", testIds)
-      : { data: [] as { id: string; title: string; classroom_id: string; results_published_at: string | null }[] };
+      : {
+          data: [] as {
+            id: string;
+            title: string;
+            classroom_id: string;
+            results_published_at: string | null;
+          }[],
+        };
     const classroomIds = Array.from(new Set((tests ?? []).map((t) => t.classroom_id)));
     const { data: cls } = classroomIds.length
       ? await supabase.from("classrooms").select("id,name").in("id", classroomIds)
@@ -78,7 +85,7 @@ function ResultsPage() {
           auto_submitted: a.auto_submitted,
           auto_submit_reason: a.auto_submit_reason,
           results_published: published,
-          faculty_remark: published ? a.faculty_remark ?? null : null,
+          faculty_remark: published ? (a.faculty_remark ?? null) : null,
         };
       }),
     );
@@ -97,7 +104,12 @@ function ResultsPage() {
       .channel(`student-results-${user.id}`)
       .on(
         "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "attempts", filter: `student_id=eq.${user.id}` },
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "attempts",
+          filter: `student_id=eq.${user.id}`,
+        },
         () => void load(),
       )
       .on(
@@ -119,9 +131,7 @@ function ResultsPage() {
   const avg =
     submitted.length === 0
       ? 0
-      : Math.round(
-          submitted.reduce((s, r) => s + (r.score_pct ?? 0), 0) / submitted.length,
-        );
+      : Math.round(submitted.reduce((s, r) => s + (r.score_pct ?? 0), 0) / submitted.length);
 
   return (
     <div className="space-y-8">
@@ -134,7 +144,11 @@ function ResultsPage() {
 
       <div className="grid gap-4 sm:grid-cols-3">
         <Stat icon={<BarChart3 className="h-4 w-4" />} label="Attempts" value={rows.length} />
-        <Stat icon={<Trophy className="h-4 w-4" />} label="Best score" value={`${Math.round(best)}%`} />
+        <Stat
+          icon={<Trophy className="h-4 w-4" />}
+          label="Best score"
+          value={`${Math.round(best)}%`}
+        />
         <Stat icon={<BarChart3 className="h-4 w-4" />} label="Average" value={`${avg}%`} />
       </div>
 
@@ -146,9 +160,7 @@ function ResultsPage() {
         </div>
       ) : rows.length === 0 ? (
         <div className="rounded-3xl glass-strong border border-border/60 p-12 text-center">
-          <h2 className="font-display text-xl font-semibold tracking-tight">
-            No attempts yet
-          </h2>
+          <h2 className="font-display text-xl font-semibold tracking-tight">No attempts yet</h2>
           <p className="mt-2 text-sm text-muted-foreground max-w-md mx-auto">
             Once you complete a viva, your scores and AI feedback will appear here.
           </p>
@@ -183,9 +195,7 @@ function ResultsPage() {
                       ? `${r.total_questions} questions`
                       : `${r.correct_count ?? 0}/${r.total_questions} correct`}
                   </span>
-                  {r.submitted_at && (
-                    <span>{new Date(r.submitted_at).toLocaleString()}</span>
-                  )}
+                  {r.submitted_at && <span>{new Date(r.submitted_at).toLocaleString()}</span>}
                   {r.auto_submitted && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-destructive/10 text-destructive">
                       Auto-submitted{r.auto_submit_reason ? `: ${r.auto_submit_reason}` : ""}
@@ -194,7 +204,8 @@ function ResultsPage() {
                 </div>
                 {r.faculty_remark && (
                   <p className="mt-2 text-sm text-foreground/80 italic">
-                    “{r.faculty_remark}” <span className="not-italic text-xs text-muted-foreground">— Faculty</span>
+                    “{r.faculty_remark}”{" "}
+                    <span className="not-italic text-xs text-muted-foreground">— Faculty</span>
                   </p>
                 )}
               </div>
@@ -203,11 +214,15 @@ function ResultsPage() {
                   {r.status === "submitted" && !r.results_published ? "Status" : "Score"}
                 </div>
                 <div className="font-display text-2xl font-semibold text-gradient">
-                  {r.status !== "submitted"
-                    ? "—"
-                    : !r.results_published
-                    ? <span className="text-base text-muted-foreground italic">Result Pending</span>
-                    : r.score_pct !== null ? `${Math.round(r.score_pct)}%` : "—"}
+                  {r.status !== "submitted" ? (
+                    "—"
+                  ) : !r.results_published ? (
+                    <span className="text-base text-muted-foreground italic">Result Pending</span>
+                  ) : r.score_pct !== null ? (
+                    `${Math.round(r.score_pct)}%`
+                  ) : (
+                    "—"
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -230,12 +245,8 @@ function Stat({
   return (
     <div className="rounded-2xl glass border border-border/60 p-4 flex items-center justify-between">
       <div>
-        <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
-          {label}
-        </div>
-        <div className="font-display text-2xl font-semibold tracking-tight mt-0.5">
-          {value}
-        </div>
+        <div className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</div>
+        <div className="font-display text-2xl font-semibold tracking-tight mt-0.5">{value}</div>
       </div>
       <div className="h-10 w-10 rounded-xl bg-[var(--gradient-primary)] text-primary-foreground flex items-center justify-center shadow-soft">
         {icon}

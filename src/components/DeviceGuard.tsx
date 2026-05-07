@@ -32,8 +32,8 @@ export function DeviceGuard({ children }: { children: React.ReactNode }) {
             Desktop or laptop required
           </h1>
           <p className="mt-3 text-sm text-muted-foreground">
-            This platform is accessible only on laptops or desktops. Please reopen
-            VivaAI on a larger device with a keyboard and webcam.
+            This platform is accessible only on laptops or desktops. Please reopen VivaAI on a
+            larger device with a keyboard and webcam.
           </p>
         </div>
       </div>

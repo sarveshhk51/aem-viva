@@ -1,4 +1,3 @@
-
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Shield, Key, Smartphone, AlertTriangle, CheckCircle2, Trash2 } from "lucide-react";
@@ -25,7 +24,7 @@ export function SecuritySettings() {
       console.error("Error fetching MFA factors:", error);
       return;
     }
-    const verifiedFactors = data.all.filter(f => f.status === "verified");
+    const verifiedFactors = data.all.filter((f) => f.status === "verified");
     setActiveFactors(verifiedFactors);
     setMfaEnabled(verifiedFactors.length > 0);
   }
@@ -73,7 +72,8 @@ export function SecuritySettings() {
   }
 
   async function unenrollMfa(id: string) {
-    if (!confirm("Are you sure you want to disable MFA? This reduces your account security.")) return;
+    if (!confirm("Are you sure you want to disable MFA? This reduces your account security."))
+      return;
     setLoading(true);
     try {
       const { error } = await supabase.auth.mfa.unenroll({ factorId: id });
@@ -96,21 +96,27 @@ export function SecuritySettings() {
           </div>
           <div>
             <h2 className="text-xl font-display font-semibold">Security Health</h2>
-            <p className="text-sm text-muted-foreground">Monitor and manage your account security.</p>
+            <p className="text-sm text-muted-foreground">
+              Monitor and manage your account security.
+            </p>
           </div>
         </div>
 
         <div className="grid gap-4">
-          <div className={`p-4 rounded-2xl border flex items-center justify-between ${mfaEnabled ? "bg-emerald-500/5 border-emerald-500/20" : "bg-amber-500/5 border-amber-500/20"}`}>
+          <div
+            className={`p-4 rounded-2xl border flex items-center justify-between ${mfaEnabled ? "bg-emerald-500/5 border-emerald-500/20" : "bg-amber-500/5 border-amber-500/20"}`}
+          >
             <div className="flex items-center gap-4">
-              <div className={`p-2.5 rounded-xl ${mfaEnabled ? "bg-emerald-500/10 text-emerald-500" : "bg-amber-500/10 text-amber-500"}`}>
+              <div
+                className={`p-2.5 rounded-xl ${mfaEnabled ? "bg-emerald-500/10 text-emerald-500" : "bg-amber-500/10 text-amber-500"}`}
+              >
                 <Smartphone className="h-5 w-5" />
               </div>
               <div>
                 <div className="font-semibold text-sm">Two-Factor Authentication (MFA)</div>
                 <div className="text-xs text-muted-foreground">
-                  {mfaEnabled 
-                    ? "Your account is protected by an extra layer of security." 
+                  {mfaEnabled
+                    ? "Your account is protected by an extra layer of security."
                     : "Add an extra layer of security to your account using an authenticator app."}
                 </div>
               </div>
@@ -140,18 +146,23 @@ export function SecuritySettings() {
 
         {activeFactors.length > 0 ? (
           <div className="space-y-4">
-            {activeFactors.map(f => (
-              <div key={f.id} className="flex items-center justify-between p-4 rounded-2xl glass border border-border/40">
+            {activeFactors.map((f) => (
+              <div
+                key={f.id}
+                className="flex items-center justify-between p-4 rounded-2xl glass border border-border/40"
+              >
                 <div className="flex items-center gap-3">
                   <div className="p-2 rounded-lg bg-secondary">
                     <Key className="h-4 w-4 text-muted-foreground" />
                   </div>
                   <div>
                     <div className="text-sm font-medium">{f.friendly_name || "Authenticator"}</div>
-                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Added on {new Date(f.created_at).toLocaleDateString()}</div>
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                      Added on {new Date(f.created_at).toLocaleDateString()}
+                    </div>
                   </div>
                 </div>
-                <button 
+                <button
                   onClick={() => unenrollMfa(f.id)}
                   disabled={loading}
                   className="p-2 rounded-xl hover:bg-destructive/10 text-destructive transition-colors disabled:opacity-50"
@@ -162,7 +173,7 @@ export function SecuritySettings() {
             ))}
           </div>
         ) : qrCode ? (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             className="flex flex-col items-center gap-6 py-4"
@@ -172,10 +183,11 @@ export function SecuritySettings() {
             </div>
             <div className="max-w-xs text-center space-y-4">
               <p className="text-sm text-muted-foreground">
-                Scan this QR code with your authenticator app (Google Authenticator, Authy, etc.) and enter the 6-digit code.
+                Scan this QR code with your authenticator app (Google Authenticator, Authy, etc.)
+                and enter the 6-digit code.
               </p>
               <div className="flex gap-2">
-                <input 
+                <input
                   type="text"
                   maxLength={6}
                   value={mfaToken}
@@ -183,7 +195,7 @@ export function SecuritySettings() {
                   placeholder="000000"
                   className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-center font-mono text-lg tracking-[0.5em] focus:outline-none focus:border-primary transition-all"
                 />
-                <button 
+                <button
                   onClick={verifyMfa}
                   disabled={loading || mfaToken.length !== 6}
                   className="px-6 py-3 rounded-xl bg-foreground text-background text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
@@ -191,7 +203,7 @@ export function SecuritySettings() {
                   Verify
                 </button>
               </div>
-              <button 
+              <button
                 onClick={() => setQrCode(null)}
                 className="text-xs text-muted-foreground hover:text-foreground"
               >
@@ -200,7 +212,7 @@ export function SecuritySettings() {
             </div>
           </motion.div>
         ) : (
-          <button 
+          <button
             onClick={startMfaEnrollment}
             disabled={loading}
             className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-foreground text-background text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"

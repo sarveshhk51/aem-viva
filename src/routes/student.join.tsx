@@ -43,10 +43,7 @@ function JoinPage() {
         return;
       }
       const ids = enr.map((e) => e.classroom_id);
-      const { data: cls } = await supabase
-        .from("classrooms")
-        .select("id,name,code")
-        .in("id", ids);
+      const { data: cls } = await supabase.from("classrooms").select("id,name,code").in("id", ids);
       const map = new Map<string, { name: string; code: string }>();
       (cls ?? []).forEach((c) => map.set(c.id, c));
       if (cancelled) return;
@@ -59,7 +56,7 @@ function JoinPage() {
             joined_at: e.joined_at,
             name: map.get(e.classroom_id)!.name,
             code: map.get(e.classroom_id)!.code,
-          }))
+          })),
       );
     })();
     return () => {
@@ -199,9 +196,7 @@ function JoinPage() {
                 <div className="flex items-center justify-between">
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate">{c.name}</div>
-                    <div className="text-xs text-muted-foreground font-mono mt-0.5">
-                      {c.code}
-                    </div>
+                    <div className="text-xs text-muted-foreground font-mono mt-0.5">{c.code}</div>
                   </div>
                   <span className="text-[10px] uppercase tracking-wider text-muted-foreground shrink-0 ml-3">
                     {timeAgo(c.joined_at)}

@@ -30,8 +30,7 @@ interface JoinedStudent {
 function generateCode(len = 6) {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
   let out = "";
-  for (let i = 0; i < len; i++)
-    out += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+  for (let i = 0; i < len; i++) out += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
   return out;
 }
 
@@ -185,7 +184,7 @@ function FacultyOverview() {
             full_name: displayName(p),
             email: p?.email ?? "",
           };
-        })
+        }),
       );
     }
 
@@ -203,7 +202,7 @@ function FacultyOverview() {
         },
         () => {
           void loadEnrollments(activeClassroom.id);
-        }
+        },
       )
       .subscribe();
 
@@ -342,7 +341,11 @@ function FacultyOverview() {
         <Stat label="Classrooms" value={String(classrooms.length)} change="Total" />
         <Stat label="Students joined" value={String(joined.length)} change="In this classroom" />
         <Stat label="Active code" value={activeClassroom?.code ?? "—"} change="Live" />
-        <Stat label="Status" value={activeClassroom?.is_active ? "Open" : "Closed"} change="Joins" />
+        <Stat
+          label="Status"
+          value={activeClassroom?.is_active ? "Open" : "Closed"}
+          change="Joins"
+        />
       </div>
 
       {/* Classrooms list */}
@@ -426,8 +429,7 @@ function FacultyOverview() {
                 {activeClassroom.code}
               </div>
               <p className="mt-3 text-sm text-background/70 max-w-md">
-                Share this code with your students. They join instantly from the
-                student portal.
+                Share this code with your students. They join instantly from the student portal.
               </p>
             </div>
             <div className="flex md:justify-end items-start gap-2 flex-wrap">
@@ -463,7 +465,9 @@ function FacultyOverview() {
       ) : (
         <div className="rounded-3xl bg-background border border-border p-10 text-center">
           <p className="text-sm text-muted-foreground">
-            No classrooms yet. Click <span className="font-medium text-foreground">New classroom</span> to create your first one.
+            No classrooms yet. Click{" "}
+            <span className="font-medium text-foreground">New classroom</span> to create your first
+            one.
           </p>
         </div>
       )}
@@ -481,9 +485,7 @@ function FacultyOverview() {
           {joined.length === 0 ? (
             <div className="px-6 py-12 text-center text-sm text-muted-foreground">
               No students joined yet. Share code{" "}
-              <span className="font-mono font-medium text-foreground">
-                {activeClassroom.code}
-              </span>{" "}
+              <span className="font-mono font-medium text-foreground">{activeClassroom.code}</span>{" "}
               to get started.
             </div>
           ) : (
@@ -506,9 +508,7 @@ function FacultyOverview() {
                         <div className="text-xs text-muted-foreground">{s.email}</div>
                       </div>
                     </div>
-                    <div className="text-xs text-muted-foreground">
-                      {timeAgo(s.joined_at)}
-                    </div>
+                    <div className="text-xs text-muted-foreground">{timeAgo(s.joined_at)}</div>
                   </motion.div>
                 ))}
               </AnimatePresence>
@@ -570,15 +570,7 @@ function FacultyOverview() {
   );
 }
 
-function Stat({
-  label,
-  value,
-  change,
-}: {
-  label: string;
-  value: string;
-  change: string;
-}) {
+function Stat({ label, value, change }: { label: string; value: string; change: string }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}

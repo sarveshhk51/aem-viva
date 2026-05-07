@@ -20,7 +20,7 @@ export function NeuralViz() {
       { x: 400, y: 340, r: 7, layer: 2 },
       { x: 560, y: 220, r: 9, layer: 3 },
     ],
-    []
+    [],
   );
 
   const edges = useMemo(() => {
@@ -44,11 +44,7 @@ export function NeuralViz() {
   return (
     <div className="relative w-full aspect-[4/3] max-w-2xl mx-auto">
       <div className="absolute inset-0 bg-mesh rounded-[2rem] opacity-70" />
-      <svg
-        viewBox="0 0 640 480"
-        className="relative w-full h-full"
-        aria-hidden="true"
-      >
+      <svg viewBox="0 0 640 480" className="relative w-full h-full" aria-hidden="true">
         <defs>
           <linearGradient id="edge" x1="0" x2="1">
             <stop offset="0%" stopColor="oklch(0.55 0.22 262)" stopOpacity="0.1" />

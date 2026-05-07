@@ -41,8 +41,16 @@ export const Route = createRootRoute({
       { name: "twitter:card", content: "summary" },
       { name: "twitter:title", content: "VivaAI — AI-Powered Viva Testing Platform" },
       { name: "twitter:description", content: "AI-powered viva examinations for institutions." },
-      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ad330057-3518-46e3-b304-227bea784f9b/id-preview-1533c784--9fac3c4a-c13a-4b02-97f6-e9fe29c86222.lovable.app-1777005377133.png" },
-      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ad330057-3518-46e3-b304-227bea784f9b/id-preview-1533c784--9fac3c4a-c13a-4b02-97f6-e9fe29c86222.lovable.app-1777005377133.png" },
+      {
+        property: "og:image",
+        content:
+          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ad330057-3518-46e3-b304-227bea784f9b/id-preview-1533c784--9fac3c4a-c13a-4b02-97f6-e9fe29c86222.lovable.app-1777005377133.png",
+      },
+      {
+        name: "twitter:image",
+        content:
+          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ad330057-3518-46e3-b304-227bea784f9b/id-preview-1533c784--9fac3c4a-c13a-4b02-97f6-e9fe29c86222.lovable.app-1777005377133.png",
+      },
     ],
     links: [{ rel: "stylesheet", href: appCss }],
   }),

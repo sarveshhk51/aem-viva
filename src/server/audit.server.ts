@@ -1,17 +1,16 @@
-
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
 export async function logSecurityEvent(
   userId: string | null,
   eventType: string,
-  metadata: any = {},
-  request?: Request
+  metadata: Record<string, unknown> = {},
+  request?: Request,
 ) {
   try {
     const ip = request?.headers?.get("x-forwarded-for") || "unknown";
     const userAgent = request?.headers?.get("user-agent") || "unknown";
 
-    const { error } = await (supabaseAdmin.from("security_audit" as any) as any).insert({
+    const { error } = await supabaseAdmin.from("security_audit").insert({
       user_id: userId,
       event_type: eventType,
       ip_address: ip,

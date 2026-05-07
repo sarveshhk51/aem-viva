@@ -85,8 +85,17 @@ function ResultsPage() {
       });
       if (error) throw error;
       const ts = (data as string | null) ?? null;
-      setActiveTest({ ...activeTest, results_published_at: willPublish ? ts ?? new Date().toISOString() : null });
-      setTests((prev) => prev.map((t) => t.id === activeTest.id ? { ...t, results_published_at: willPublish ? ts ?? new Date().toISOString() : null } : t));
+      setActiveTest({
+        ...activeTest,
+        results_published_at: willPublish ? (ts ?? new Date().toISOString()) : null,
+      });
+      setTests((prev) =>
+        prev.map((t) =>
+          t.id === activeTest.id
+            ? { ...t, results_published_at: willPublish ? (ts ?? new Date().toISOString()) : null }
+            : t,
+        ),
+      );
       toast.success(willPublish ? "Results published to students." : "Results hidden.");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Action failed");
@@ -103,7 +112,9 @@ function ResultsPage() {
       const { data, error } = await supabase.rpc("clear_test_logs", { _test_id: activeTest.id });
       if (error) throw error;
       const r = data as { violations?: number; proctor_events?: number } | null;
-      toast.success(`Cleared ${r?.violations ?? 0} violations and ${r?.proctor_events ?? 0} detections.`);
+      toast.success(
+        `Cleared ${r?.violations ?? 0} violations and ${r?.proctor_events ?? 0} detections.`,
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Action failed");
     } finally {
@@ -162,7 +173,7 @@ function ResultsPage() {
       const { data: atts } = await supabase
         .from("attempts")
         .select(
-          "id,student_id,status,score_pct,correct_count,total_questions,submitted_at,started_at,faculty_remark"
+          "id,student_id,status,score_pct,correct_count,total_questions,submitted_at,started_at,faculty_remark",
         )
         .eq("test_id", activeTest.id)
         .order("score_pct", { ascending: false, nullsFirst: false });
@@ -182,7 +193,7 @@ function ResultsPage() {
           student_name: displayName(map.get(a.student_id) ?? null),
           faculty_remark: a.faculty_remark ?? null,
           remarkDraft: a.faculty_remark ?? "",
-        }))
+        })),
       );
     })();
     return () => {
@@ -195,7 +206,7 @@ function ResultsPage() {
     const { data: aqs } = await supabase
       .from("attempt_questions")
       .select(
-        "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark,marks_awarded,max_marks_snapshot,prompt_snapshot,topic_snapshot,model_answer_snapshot"
+        "id,attempt_id,order_index,question_id,transcript,ai_score,ai_feedback,faculty_score,faculty_remark,marks_awarded,max_marks_snapshot,prompt_snapshot,topic_snapshot,model_answer_snapshot",
       )
       .eq("attempt_id", attemptId)
       .order("order_index", { ascending: true });
@@ -215,7 +226,7 @@ function ResultsPage() {
         faculty_remark: a.faculty_remark,
         marks_awarded: a.marks_awarded === null ? null : Number(a.marks_awarded),
         max_marks: Number(a.max_marks_snapshot ?? 10),
-      }))
+      })),
     );
     setLoadingAnswers(false);
   };
@@ -239,7 +250,12 @@ function ResultsPage() {
         _faculty_remark: (a.faculty_remark ?? "") as string,
       });
       if (error) throw error;
-      const r = data as { marks_awarded: number; score_pct: number; correct_count: number; attempt_id: string } | null;
+      const r = data as {
+        marks_awarded: number;
+        score_pct: number;
+        correct_count: number;
+        attempt_id: string;
+      } | null;
       if (r) {
         updateAnswer(a.id, { marks_awarded: Number(r.marks_awarded) });
         // Reflect new attempt totals locally (also arrives via realtime)
@@ -267,7 +283,9 @@ function ResultsPage() {
     );
     if (remarkTimers.current[attemptId]) clearTimeout(remarkTimers.current[attemptId]);
     remarkTimers.current[attemptId] = setTimeout(async () => {
-      setAttempts((prev) => prev.map((r) => (r.id === attemptId ? { ...r, remarkSaving: true } : r)));
+      setAttempts((prev) =>
+        prev.map((r) => (r.id === attemptId ? { ...r, remarkSaving: true } : r)),
+      );
       const { error } = await supabase.rpc("set_attempt_remark", {
         _attempt_id: attemptId,
         _remark: value,
@@ -275,12 +293,24 @@ function ResultsPage() {
       setAttempts((prev) =>
         prev.map((r) =>
           r.id === attemptId
-            ? { ...r, remarkSaving: false, remarkSaved: !error, faculty_remark: error ? r.faculty_remark : (value.trim() || null) }
+            ? {
+                ...r,
+                remarkSaving: false,
+                remarkSaved: !error,
+                faculty_remark: error ? r.faculty_remark : value.trim() || null,
+              }
             : r,
         ),
       );
       if (error) toast.error(error.message);
-      else setTimeout(() => setAttempts((prev) => prev.map((r) => r.id === attemptId ? { ...r, remarkSaved: false } : r)), 1500);
+      else
+        setTimeout(
+          () =>
+            setAttempts((prev) =>
+              prev.map((r) => (r.id === attemptId ? { ...r, remarkSaved: false } : r)),
+            ),
+          1500,
+        );
     }, 500);
   };
 
@@ -316,7 +346,11 @@ function ResultsPage() {
       const detail = (aqs ?? []).map((a) => {
         const att = attMap.get(a.attempt_id);
         const finalScore =
-          a.faculty_score !== null ? Number(a.faculty_score) : a.ai_score !== null ? Number(a.ai_score) : null;
+          a.faculty_score !== null
+            ? Number(a.faculty_score)
+            : a.ai_score !== null
+              ? Number(a.ai_score)
+              : null;
         const maxMarks = Number(a.max_marks_snapshot ?? 10);
         return {
           Student: att?.student_name ?? "",
@@ -331,12 +365,12 @@ function ResultsPage() {
             a.marks_awarded !== null
               ? Number(a.marks_awarded)
               : finalScore === null
-              ? ""
-              : finalScore >= 75
-              ? maxMarks
-              : finalScore >= 60
-              ? maxMarks / 2
-              : 0,
+                ? ""
+                : finalScore >= 75
+                  ? maxMarks
+                  : finalScore >= 60
+                    ? maxMarks / 2
+                    : 0,
           "Max Marks": maxMarks,
           "AI Feedback": a.ai_feedback ?? "",
           "Faculty Remark": a.faculty_remark ?? "",
@@ -348,9 +382,18 @@ function ResultsPage() {
       const wsDetail = XLSX.utils.json_to_sheet(detail);
       // Reasonable column widths
       wsDetail["!cols"] = [
-        { wch: 22 }, { wch: 4 }, { wch: 18 }, { wch: 50 },
-        { wch: 50 }, { wch: 50 }, { wch: 10 }, { wch: 12 },
-        { wch: 14 }, { wch: 10 }, { wch: 40 }, { wch: 30 },
+        { wch: 22 },
+        { wch: 4 },
+        { wch: 18 },
+        { wch: 50 },
+        { wch: 50 },
+        { wch: 50 },
+        { wch: 10 },
+        { wch: 12 },
+        { wch: 14 },
+        { wch: 10 },
+        { wch: 40 },
+        { wch: 30 },
       ];
       XLSX.utils.book_append_sheet(wb, wsSummary, "Summary");
       XLSX.utils.book_append_sheet(wb, wsDetail, "Detailed Answers");
@@ -367,17 +410,13 @@ function ResultsPage() {
   };
 
   const stats = useMemo(() => {
-    const submitted = attempts.filter(
-      (a) => a.status === "submitted" && a.score_pct !== null
-    );
+    const submitted = attempts.filter((a) => a.status === "submitted" && a.score_pct !== null);
     const scores = submitted.map((a) => Number(a.score_pct));
     const avg = scores.length
       ? Math.round((scores.reduce((s, n) => s + n, 0) / scores.length) * 10) / 10
       : 0;
     const high = scores.length ? Math.max(...scores) : 0;
-    const completion = attempts.length
-      ? Math.round((submitted.length / attempts.length) * 100)
-      : 0;
+    const completion = attempts.length ? Math.round((submitted.length / attempts.length) * 100) : 0;
     return { avg, high, completion, submittedCount: submitted.length };
   }, [attempts]);
 
@@ -414,8 +453,8 @@ function ResultsPage() {
               {publishing
                 ? "…"
                 : activeTest?.results_published_at
-                ? "Unpublish results"
-                : "Publish results"}
+                  ? "Unpublish results"
+                  : "Publish results"}
             </button>
             <button
               onClick={() => void clearLogs()}
@@ -516,9 +555,18 @@ function ResultsPage() {
                       <div className="px-6 py-5 border-t border-border bg-surface/50 space-y-3">
                         <div className="rounded-2xl bg-background border border-border p-4">
                           <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
-                            <span>Overall remark <span className="text-destructive">*</span> (required to publish)</span>
+                            <span>
+                              Overall remark <span className="text-destructive">*</span> (required
+                              to publish)
+                            </span>
                             <span className="text-[10px]">
-                              {a.remarkSaving ? "Saving…" : a.remarkSaved ? "✓ Saved" : a.faculty_remark ? "Saved" : "Not set"}
+                              {a.remarkSaving
+                                ? "Saving…"
+                                : a.remarkSaved
+                                  ? "✓ Saved"
+                                  : a.faculty_remark
+                                    ? "Saved"
+                                    : "Not set"}
                             </span>
                           </label>
                           <textarea
@@ -573,7 +621,8 @@ function AnswerCard({
     <div className="rounded-2xl bg-background border border-border p-5">
       <div className="flex items-center justify-between gap-3 mb-2">
         <div className="text-xs text-muted-foreground">
-          Q{answer.order_index + 1}{answer.topic ? ` · ${answer.topic}` : ""}
+          Q{answer.order_index + 1}
+          {answer.topic ? ` · ${answer.topic}` : ""}
         </div>
         <div className="flex items-center gap-2 text-xs">
           <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
@@ -596,7 +645,11 @@ function AnswerCard({
       <div className="mt-3 grid md:grid-cols-2 gap-3">
         <div className="rounded-xl bg-surface border border-border p-3">
           <div className="text-xs font-medium text-muted-foreground mb-1">Student answer</div>
-          <p className="text-sm whitespace-pre-wrap">{answer.transcript || <span className="text-muted-foreground italic">— no spoken response —</span>}</p>
+          <p className="text-sm whitespace-pre-wrap">
+            {answer.transcript || (
+              <span className="text-muted-foreground italic">— no spoken response —</span>
+            )}
+          </p>
         </div>
         <div className="rounded-xl bg-surface border border-border p-3">
           <div className="text-xs font-medium text-muted-foreground mb-1">Model answer</div>
@@ -644,15 +697,7 @@ function AnswerCard({
   );
 }
 
-function Stat({
-  label,
-  value,
-  sub,
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-}) {
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="rounded-2xl bg-background border border-border p-6 shadow-soft">
       <div className="text-xs text-muted-foreground">{label}</div>

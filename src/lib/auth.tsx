@@ -119,11 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loadUserContext = useCallback(async (uid: string) => {
     const [{ data: prof }, { data: roleRows }] = await Promise.all([
-      supabase
-        .from("profiles")
-        .select("id,email,full_name,avatar_url")
-        .eq("id", uid)
-        .maybeSingle(),
+      supabase.from("profiles").select("id,email,full_name,avatar_url").eq("id", uid).maybeSingle(),
       supabase.from("user_roles").select("role").eq("user_id", uid),
     ]);
     setProfile((prof as Profile) ?? null);
@@ -177,9 +173,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!token) return;
     const fingerprint = fingerprintRef.current ?? (await getFingerprint());
     try {
-      const { data, error } = await supabase.rpc("is_session_active", { 
+      const { data, error } = await supabase.rpc("is_session_active", {
         _token: token,
-        _fingerprint: fingerprint 
+        _fingerprint: fingerprint,
       });
       if (error) return;
       if (data === false) {
@@ -212,8 +208,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (s?.user) {
         // Mark this tab as authenticated.
         getOrCreateTabMarker();
-        const isNewLogin =
-          event === "SIGNED_IN" && lastUidRef.current !== s.user.id;
+        const isNewLogin = event === "SIGNED_IN" && lastUidRef.current !== s.user.id;
         lastUidRef.current = s.user.id;
         setTimeout(() => {
           void loadUserContext(s.user.id);
@@ -268,8 +263,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           typeof input === "string"
             ? input
             : input instanceof URL
-            ? input.toString()
-            : (input as Request).url;
+              ? input.toString()
+              : (input as Request).url;
         if (url && url.includes("/_serverFn/")) {
           const { data } = await supabase.auth.getSession();
           const token = data.session?.access_token;
@@ -328,7 +323,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshProfile,
       hasRole: (r) => roles.includes(r),
     }),
-    [session, profile, roles, loading, signOut, refreshProfile]
+    [session, profile, roles, loading, signOut, refreshProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -26,10 +26,7 @@ export function AuthForm({ role }: AuthFormProps) {
       : "Create classrooms and conduct intelligent assessments.";
 
   async function routeByRole(userId: string) {
-    const { data } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId);
+    const { data } = await supabase.from("user_roles").select("role").eq("user_id", userId);
     const roles = (data ?? []).map((r: { role: string }) => r.role);
     if (roles.includes("faculty")) {
       navigate({ to: "/faculty" });
@@ -85,9 +82,7 @@ export function AuthForm({ role }: AuthFormProps) {
             .from("user_roles")
             .select("role")
             .eq("user_id", data.user!.id);
-          const isFaculty = (rolesData ?? []).some(
-            (r: { role: string }) => r.role === "faculty"
-          );
+          const isFaculty = (rolesData ?? []).some((r: { role: string }) => r.role === "faculty");
           if (!isFaculty) {
             toast.message("Your faculty access is pending.", {
               description:
@@ -135,9 +130,7 @@ export function AuthForm({ role }: AuthFormProps) {
               <span className="h-1.5 w-1.5 rounded-full bg-primary" />
               {role === "student" ? "Student Portal" : "Faculty Portal"}
             </div>
-            <h1 className="text-2xl font-display font-semibold tracking-tight">
-              {heading}
-            </h1>
+            <h1 className="text-2xl font-display font-semibold tracking-tight">{heading}</h1>
             <p className="mt-1 text-sm text-muted-foreground">{subheading}</p>
           </div>
 
@@ -158,9 +151,7 @@ export function AuthForm({ role }: AuthFormProps) {
                     transition={{ type: "spring", bounce: 0.2, duration: 0.5 }}
                   />
                 )}
-                <span className="relative">
-                  {m === "login" ? "Sign in" : "Sign up"}
-                </span>
+                <span className="relative">{m === "login" ? "Sign in" : "Sign up"}</span>
               </button>
             ))}
           </div>
@@ -246,8 +237,7 @@ export function AuthForm({ role }: AuthFormProps) {
         </motion.div>
 
         <p className="mt-6 text-center text-xs text-muted-foreground">
-          Only <span className="font-medium text-foreground">@vit.edu</span> emails
-          are permitted.
+          Only <span className="font-medium text-foreground">@vit.edu</span> emails are permitted.
         </p>
       </div>
     </div>
@@ -271,9 +261,7 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="block text-xs font-medium text-muted-foreground mb-1.5 px-1">
-        {label}
-      </span>
+      <span className="block text-xs font-medium text-muted-foreground mb-1.5 px-1">{label}</span>
       <input
         type={type}
         value={value}

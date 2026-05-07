@@ -6,11 +6,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import {
-  generateQuestionsFromSyllabus,
-  evaluateAnswer,
-  analyzeSnapshot,
-} from "./ai.server";
+import { generateQuestionsFromSyllabus, evaluateAnswer, analyzeSnapshot } from "./ai.server";
 import { logSecurityEvent } from "./audit.server";
 import { getRequest } from "@tanstack/react-start/server";
 
@@ -39,17 +35,11 @@ import { rateLimitMiddleware } from "@/middleware/rate-limiter";
 export const generateQuestionsFromSyllabusFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth, rateLimitMiddleware])
   .inputValidator(
-    (d: {
-      classroomId: string;
-      topics: string[];
-      notes?: string;
-      count?: number;
-    }) => {
+    (d: { classroomId: string; topics: string[]; notes?: string; count?: number }) => {
       if (!d?.classroomId) throw new Error("classroomId is required");
       if (!Array.isArray(d.topics) || d.topics.length === 0)
         throw new Error("At least one syllabus topic is required");
-      if (d.topics.length > 40)
-        throw new Error("Too many topics (max 40)");
+      if (d.topics.length > 40) throw new Error("Too many topics (max 40)");
       const cleaned = d.topics
         .map((t) => String(t ?? "").trim())
         .filter((t) => t.length > 0 && t.length <= 120);
@@ -61,16 +51,21 @@ export const generateQuestionsFromSyllabusFn = createServerFn({ method: "POST" }
         notes,
         count: Math.min(Math.max(d.count ?? 50, 5), 60),
       };
-    }
+    },
   )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await requireFacultyRole(userId);
-    
-    await logSecurityEvent(userId, "generate_questions_start", { 
-      classroomId: data.classroomId,
-      topicCount: data.topics.length 
-    }, getRequest());
+
+    await logSecurityEvent(
+      userId,
+      "generate_questions_start",
+      {
+        classroomId: data.classroomId,
+        topicCount: data.topics.length,
+      },
+      getRequest(),
+    );
 
     const { data: cls, error: clsErr } = await supabase
       .from("classrooms")
@@ -212,10 +207,15 @@ export const submitAndEvaluateAttemptFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
 
-    await logSecurityEvent(userId, "attempt_submission_start", { 
-      attemptId: data.attemptId,
-      answerCount: data.answers.length 
-    }, getRequest());
+    await logSecurityEvent(
+      userId,
+      "attempt_submission_start",
+      {
+        attemptId: data.attemptId,
+        answerCount: data.answers.length,
+      },
+      getRequest(),
+    );
 
     // 1) Verify attempt belongs to caller and is still active.
     const { data: attempt, error: attErr } = await supabase
@@ -321,10 +321,8 @@ export const analyzeSnapshotFn = createServerFn({ method: "POST" })
     if (!d?.attemptId) throw new Error("attemptId required");
     if (typeof d.attemptId !== "string" || d.attemptId.length > 64)
       throw new Error("Invalid attemptId");
-    if (!d?.imageDataUrl?.startsWith("data:image/"))
-      throw new Error("Invalid image data");
-    if (d.imageDataUrl.length > 2_000_000)
-      throw new Error("Snapshot too large");
+    if (!d?.imageDataUrl?.startsWith("data:image/")) throw new Error("Invalid image data");
+    if (d.imageDataUrl.length > 2_000_000) throw new Error("Snapshot too large");
     return { attemptId: d.attemptId, imageDataUrl: d.imageDataUrl };
   })
   .handler(async ({ data, context }) => {
@@ -360,13 +358,18 @@ export const analyzeSnapshotFn = createServerFn({ method: "POST" })
       await supabaseAdmin.from("violations").insert({
         attempt_id: data.attemptId,
         type: "other",
-        details: { 
-          source: "vision", 
-          verdict: analysis.verdict, 
-          notes: analysis.notes, 
-          persons: analysis.persons, 
+        details: {
+          source: "vision",
+          verdict: analysis.verdict,
+          notes: analysis.notes,
+          persons: analysis.persons,
           phones: analysis.phones,
-          cheating_type: analysis.verdict === "phone" ? "phone" : analysis.verdict === "multiple_faces" ? "multiple_persons" : "other"
+          cheating_type:
+            analysis.verdict === "phone"
+              ? "phone"
+              : analysis.verdict === "multiple_faces"
+                ? "multiple_persons"
+                : "other",
         },
       });
     }

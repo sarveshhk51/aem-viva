@@ -1,7 +1,17 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
-import { Mic, Clock, FileText, Sparkles, ArrowRight, PlusCircle, Users, ChevronDown, ChevronUp } from "lucide-react";
+import {
+  Mic,
+  Clock,
+  FileText,
+  Sparkles,
+  ArrowRight,
+  PlusCircle,
+  Users,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, displayName } from "@/lib/auth";
 import examNetworks from "@/assets/exam-networks.jpg";
@@ -77,33 +87,30 @@ function DashboardPage() {
     }
 
     // Fetch classrooms and their students
-    const { data: cls } = await supabase
-      .from("classrooms")
-      .select("id,name,code")
-      .in("id", ids);
-    
+    const { data: cls } = await supabase.from("classrooms").select("id,name,code").in("id", ids);
+
     const { data: allEnr } = await supabase
       .from("enrollments")
       .select("classroom_id,student_id")
       .in("classroom_id", ids);
-    
-    const allStudentIds = [...new Set((allEnr ?? []).map(e => e.student_id))];
+
+    const allStudentIds = [...new Set((allEnr ?? []).map((e) => e.student_id))];
     const { data: profs } = await supabase
       .from("profiles")
       .select("id,full_name")
       .in("id", allStudentIds);
-    
-    const profMap = new Map<string, string>();
-    (profs ?? []).forEach(p => profMap.set(p.id, p.full_name));
 
-    const classroomList: ClassroomData[] = (cls ?? []).map(c => ({
+    const profMap = new Map<string, string>();
+    (profs ?? []).forEach((p) => profMap.set(p.id, p.full_name));
+
+    const classroomList: ClassroomData[] = (cls ?? []).map((c) => ({
       id: c.id,
       name: c.name,
       code: c.code,
       students: (allEnr ?? [])
-        .filter(e => e.classroom_id === c.id)
-        .map(e => ({ id: e.student_id, full_name: profMap.get(e.student_id) ?? "Unknown" }))
-        .sort((a, b) => a.full_name.localeCompare(b.full_name))
+        .filter((e) => e.classroom_id === c.id)
+        .map((e) => ({ id: e.student_id, full_name: profMap.get(e.student_id) ?? "Unknown" }))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
     }));
     setClassrooms(classroomList);
 
@@ -113,7 +120,7 @@ function DashboardPage() {
     const { data: t } = await supabase
       .from("tests")
       .select(
-        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status,starts_at,ends_at,created_at"
+        "id,classroom_id,title,description,duration_minutes,questions_per_student,pool_question_ids,status,starts_at,ends_at,created_at",
       )
       .in("classroom_id", ids)
       .eq("status", "published")
@@ -130,7 +137,7 @@ function DashboardPage() {
     const submittedTestIds = new Set(
       (atts ?? [])
         .filter((a) => a.status === "submitted" || a.status === "locked")
-        .map((a) => a.test_id)
+        .map((a) => a.test_id),
     );
 
     setExams(
@@ -147,7 +154,7 @@ function DashboardPage() {
           pool_size: (row.pool_question_ids ?? []).length,
           starts_at: row.starts_at,
           ends_at: row.ends_at,
-        }))
+        })),
     );
     setLoading(false);
   }, [user]);
@@ -160,11 +167,7 @@ function DashboardPage() {
   useEffect(() => {
     const channel = supabase
       .channel("dashboard-tests")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "tests" },
-        () => void load(),
-      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "tests" }, () => void load())
       .subscribe();
     return () => {
       void supabase.removeChannel(channel);
@@ -243,66 +246,66 @@ function DashboardPage() {
                 }}
                 className="group rounded-3xl bg-card border border-border/60 overflow-hidden shadow-soft card-lift"
               >
-              <Link
-                to="/student/tests"
-                preload="intent"
-                className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-3xl"
-              >
-                <div className="relative aspect-[16/9] overflow-hidden">
-                  <img
-                    src={thumbFor(e.id)}
-                    alt=""
-                    width={768}
-                    height={432}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent" />
-                  <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background/85 backdrop-blur text-[10px] font-semibold uppercase tracking-wider">
-                    <Mic className="h-3 w-3 text-primary" />
-                    Viva Test
-                  </span>
-                  <StatusPill status={statusOf(e)} />
-                </div>
-                <div className="p-5">
-                  <p className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
-                    {e.classroom_name}
-                  </p>
-                  <h3 className="font-display text-lg font-semibold tracking-tight line-clamp-1">
-                    {e.title}
-                  </h3>
-                  {e.description && (
-                    <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
-                      {e.description}
+                <Link
+                  to="/student/tests"
+                  preload="intent"
+                  className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-3xl"
+                >
+                  <div className="relative aspect-[16/9] overflow-hidden">
+                    <img
+                      src={thumbFor(e.id)}
+                      alt=""
+                      width={768}
+                      height={432}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent" />
+                    <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background/85 backdrop-blur text-[10px] font-semibold uppercase tracking-wider">
+                      <Mic className="h-3 w-3 text-primary" />
+                      Viva Test
+                    </span>
+                    <StatusPill status={statusOf(e)} />
+                  </div>
+                  <div className="p-5">
+                    <p className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
+                      {e.classroom_name}
                     </p>
-                  )}
-                  <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                      <FileText className="h-3.5 w-3.5" />
-                      {e.questions_per_student} Qs
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Clock className="h-3.5 w-3.5" />
-                      {e.duration_minutes} min
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Pool {e.pool_size}
-                    </span>
+                    <h3 className="font-display text-lg font-semibold tracking-tight line-clamp-1">
+                      {e.title}
+                    </h3>
+                    {e.description && (
+                      <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
+                        {e.description}
+                      </p>
+                    )}
+                    <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <FileText className="h-3.5 w-3.5" />
+                        {e.questions_per_student} Qs
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5" />
+                        {e.duration_minutes} min
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Pool {e.pool_size}
+                      </span>
+                    </div>
+                    <div className="mt-5 flex items-center justify-between">
+                      <span className="text-xs text-muted-foreground">AI evaluated</span>
+                      <span className="inline-flex items-center gap-1 text-sm font-semibold text-primary group-hover:translate-x-0.5 transition-transform">
+                        Start <ArrowRight className="h-4 w-4" />
+                      </span>
+                    </div>
                   </div>
-                  <div className="mt-5 flex items-center justify-between">
-                    <span className="text-xs text-muted-foreground">AI evaluated</span>
-                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-primary group-hover:translate-x-0.5 transition-transform">
-                      Start <ArrowRight className="h-4 w-4" />
-                    </span>
-                  </div>
-                </div>
-              </Link>
-            </motion.article>
-          ))}
-        </motion.div>
-      )}
+                </Link>
+              </motion.article>
+            ))}
+          </motion.div>
+        )}
       </section>
     </div>
   );
@@ -311,9 +314,7 @@ function DashboardPage() {
 function StatPill({ label, value }: { label: string; value: number }) {
   return (
     <div className="px-3.5 py-2 rounded-2xl glass border border-border/60 text-right">
-      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-        {label}
-      </div>
+      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
       <div className="font-display text-base font-semibold leading-tight">{value}</div>
     </div>
   );
@@ -363,7 +364,10 @@ function ClassroomCard({ classroom }: { classroom: ClassroomData }) {
     >
       <div className="absolute top-0 right-0 p-4 opacity-0 group-hover:opacity-100 transition-opacity">
         <div className="text-[10px] font-bold text-primary flex items-center gap-1">
-          {expanded ? "Collapse" : "View Students"} <ArrowRight className={`h-3 w-3 transition-transform ${expanded ? "-rotate-90" : "rotate-90"}`} />
+          {expanded ? "Collapse" : "View Students"}{" "}
+          <ArrowRight
+            className={`h-3 w-3 transition-transform ${expanded ? "-rotate-90" : "rotate-90"}`}
+          />
         </div>
       </div>
 
@@ -388,7 +392,10 @@ function ClassroomCard({ classroom }: { classroom: ClassroomData }) {
         </p>
         <div className="space-y-1">
           {visibleStudents.map((s) => (
-            <div key={s.id} className="text-sm text-muted-foreground py-0.5 border-b border-border/30 last:border-0 truncate">
+            <div
+              key={s.id}
+              className="text-sm text-muted-foreground py-0.5 border-b border-border/30 last:border-0 truncate"
+            >
               {s.full_name}
             </div>
           ))}
@@ -398,9 +405,13 @@ function ClassroomCard({ classroom }: { classroom: ClassroomData }) {
               className="w-full mt-2 text-[11px] font-bold text-primary uppercase tracking-wider flex items-center justify-center gap-1 hover:opacity-80 transition-opacity"
             >
               {expanded ? (
-                <>Show Less <ChevronUp className="h-3 w-3" /></>
+                <>
+                  Show Less <ChevronUp className="h-3 w-3" />
+                </>
               ) : (
-                <>Show {students.length - 5} More <ChevronDown className="h-3 w-3" /></>
+                <>
+                  Show {students.length - 5} More <ChevronDown className="h-3 w-3" />
+                </>
               )}
             </button>
           )}
@@ -436,12 +447,9 @@ function EmptyState({ onJoin }: { onJoin: () => void }) {
       <div className="mx-auto h-14 w-14 rounded-2xl bg-[var(--gradient-primary)] flex items-center justify-center text-primary-foreground shadow-glow mb-5">
         <PlusCircle className="h-6 w-6" />
       </div>
-      <h2 className="font-display text-xl font-semibold tracking-tight">
-        No active exams yet
-      </h2>
+      <h2 className="font-display text-xl font-semibold tracking-tight">No active exams yet</h2>
       <p className="mt-2 text-sm text-muted-foreground max-w-md mx-auto">
-        Join a classroom with the 6-character code from your faculty to see
-        published vivas here.
+        Join a classroom with the 6-character code from your faculty to see published vivas here.
       </p>
       <button
         onClick={onJoin}

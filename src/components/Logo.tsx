@@ -10,24 +10,14 @@ interface LogoProps {
   size?: number;
 }
 
-export function Logo({
-  className = "",
-  asLink = true,
-  showText = true,
-  size = 32,
-}: LogoProps) {
+export function Logo({ className = "", asLink = true, showText = true, size = 32 }: LogoProps) {
   const inner = (
     <>
       <span
         className="relative inline-flex items-center justify-center rounded-xl overflow-hidden shadow-soft ring-1 ring-border/60 bg-background"
         style={{ height: size, width: size }}
       >
-        <img
-          src={logoMark}
-          alt="VivaAI"
-          className="h-full w-full object-cover"
-          draggable={false}
-        />
+        <img src={logoMark} alt="VivaAI" className="h-full w-full object-cover" draggable={false} />
         <span
           aria-hidden
           className="absolute inset-0 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity"
@@ -43,9 +33,7 @@ export function Logo({
   );
 
   if (!asLink) {
-    return (
-      <div className={`flex items-center gap-2 group ${className}`}>{inner}</div>
-    );
+    return <div className={`flex items-center gap-2 group ${className}`}>{inner}</div>;
   }
 
   return (

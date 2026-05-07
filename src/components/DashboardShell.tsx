@@ -10,7 +10,7 @@ import { useAuth, displayName } from "@/lib/auth";
 
 export interface NavItem {
   label: string;
-  to: any;
+  to: string;
   icon: ReactNode;
 }
 
@@ -41,11 +41,11 @@ export function DashboardShell({ role, items, sections, children }: DashboardShe
   useEffect(() => {
     if (loading) return;
     if (!user) {
-      navigate({ to: (role === "faculty" ? "/login/faculty" : "/login/student") as any });
+      navigate({ to: (role === "faculty" ? "/login/faculty" : "/login/student") as string });
       return;
     }
     if (!hasRole(role)) {
-      navigate({ to: (hasRole("faculty") ? "/faculty" : "/student") as any });
+      navigate({ to: (hasRole("faculty") ? "/faculty" : "/student") as string });
     }
   }, [loading, user, hasRole, role, navigate]);
 
@@ -83,65 +83,9 @@ export function DashboardShell({ role, items, sections, children }: DashboardShe
           </div>
 
           <nav className="flex-1 p-2.5 space-y-4 overflow-y-auto">
-            {navSections.map((section, sIdx) => {
-              const items = section.items;
-              const [expanded, setExpanded] = useState(false);
-              const hasMore = items.length > 5;
-              const visibleItems = expanded ? items : items.slice(0, 5);
-
-              return (
-                <div key={sIdx} className="space-y-1">
-                  {section.heading && (
-                    <div className="px-3 pt-2 pb-1 text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground/70">
-                      {section.heading}
-                    </div>
-                  )}
-                  {visibleItems.map((item) => {
-                    const active = location.pathname === item.to;
-                    return (
-                      <Link
-                        key={item.to}
-                        to={item.to}
-                        preload="intent"
-                        className={`relative flex items-center gap-3 px-3 py-2.5 rounded-2xl text-sm font-medium transition-all duration-200 group ${
-                          active
-                            ? "text-primary-foreground"
-                            : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId={`nav-bg-${role}`}
-                            className="absolute inset-0 rounded-2xl shadow-glow"
-                            style={{ background: "var(--gradient-primary)" }}
-                            transition={{ type: "spring", bounce: 0.18, duration: 0.5 }}
-                          />
-                        )}
-                        <span className="relative flex items-center gap-3 transition-transform duration-200 group-hover:translate-x-0.5">
-                          <span className="h-5 w-5 flex items-center justify-center">
-                            {item.icon}
-                          </span>
-                          {item.label}
-                        </span>
-                      </Link>
-                    );
-                  })}
-                  {hasMore && (
-                    <button
-                      type="button"
-                      onClick={() => setExpanded(!expanded)}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-[11px] font-bold text-muted-foreground hover:text-foreground uppercase tracking-widest transition-colors"
-                    >
-                      {expanded ? (
-                        <>Show Less <ChevronDown className="h-3 w-3 rotate-180" /></>
-                      ) : (
-                        <>Show {items.length - 5} More <ChevronDown className="h-3 w-3" /></>
-                      )}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            {navSections.map((section, sIdx) => (
+              <NavSectionComponent key={sIdx} section={section} role={role} location={location} />
+            ))}
           </nav>
 
           {/* Profile section */}
@@ -178,7 +122,7 @@ export function DashboardShell({ role, items, sections, children }: DashboardShe
                   className="absolute bottom-full left-2.5 right-2.5 mb-2 glass-strong rounded-2xl shadow-elevated border border-border/60 overflow-hidden"
                 >
                   <Link
-                    to={`/${role}/security` as any}
+                    to={`/${role}/security` as string}
                     className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-foreground hover:bg-secondary transition-colors"
                   >
                     <ShieldCheck className="h-4 w-4" />
@@ -222,12 +166,7 @@ export function DashboardShell({ role, items, sections, children }: DashboardShe
               <div className="text-[11px] text-muted-foreground">Hello,</div>
               <div className="text-sm font-semibold truncate max-w-[160px]">{firstName}</div>
             </div>
-            <Avatar
-              name={name}
-              email={email}
-              src={profile?.avatar_url ?? null}
-              size={36}
-            />
+            <Avatar name={name} email={email} src={profile?.avatar_url ?? null} size={36} />
           </div>
         </div>
 
@@ -293,6 +232,74 @@ export function DashboardShell({ role, items, sections, children }: DashboardShe
 
       {/* keep flat items linter-happy */}
       {flatItems.length === 0 && null}
+    </div>
+  );
+}
+
+function NavSectionComponent({
+  section,
+  role,
+  location,
+}: {
+  section: NavSection;
+  role: string;
+  location: any;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const items = section.items;
+  const hasMore = items.length > 5;
+  const visibleItems = expanded ? items : items.slice(0, 5);
+
+  return (
+    <div className="space-y-1">
+      {section.heading && (
+        <div className="px-3 pt-2 pb-1 text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground/70">
+          {section.heading}
+        </div>
+      )}
+      {visibleItems.map((item) => {
+        const active = location.pathname === item.to;
+        return (
+          <Link
+            key={item.to}
+            to={item.to}
+            preload="intent"
+            className={`relative flex items-center gap-3 px-3 py-2.5 rounded-2xl text-sm font-medium transition-all duration-200 group ${
+              active ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {active && (
+              <motion.span
+                layoutId={`nav-bg-${role}`}
+                className="absolute inset-0 rounded-2xl shadow-glow"
+                style={{ background: "var(--gradient-primary)" }}
+                transition={{ type: "spring", bounce: 0.18, duration: 0.5 }}
+              />
+            )}
+            <span className="relative flex items-center gap-3 transition-transform duration-200 group-hover:translate-x-0.5">
+              <span className="h-5 w-5 flex items-center justify-center">{item.icon}</span>
+              {item.label}
+            </span>
+          </Link>
+        );
+      })}
+      {hasMore && (
+        <button
+          type="button"
+          onClick={() => setExpanded(!expanded)}
+          className="w-full flex items-center gap-2 px-3 py-2 text-[11px] font-bold text-muted-foreground hover:text-foreground uppercase tracking-widest transition-colors"
+        >
+          {expanded ? (
+            <>
+              Show Less <ChevronDown className="h-3 w-3 rotate-180" />
+            </>
+          ) : (
+            <>
+              Show {items.length - 5} More <ChevronDown className="h-3 w-3" />
+            </>
+          )}
+        </button>
+      )}
     </div>
   );
 }

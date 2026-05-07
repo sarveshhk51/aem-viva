@@ -157,7 +157,12 @@ export class Proctor {
 
   private async logEvent(
     kind: ProctorEventKind,
-    extra: { confidence?: number; person_count?: number; phone_count?: number; snapshot_path?: string } = {},
+    extra: {
+      confidence?: number;
+      person_count?: number;
+      phone_count?: number;
+      snapshot_path?: string;
+    } = {},
   ) {
     try {
       await supabase.from("proctor_events").insert({

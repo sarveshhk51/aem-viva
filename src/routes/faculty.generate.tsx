@@ -257,10 +257,7 @@ function GeneratePage() {
       }));
       void Promise.all(
         next.map((q) =>
-          supabase
-            .from("questions")
-            .update({ display_order: q.display_order })
-            .eq("id", q.id),
+          supabase.from("questions").update({ display_order: q.display_order }).eq("id", q.id),
         ),
       ).catch((e) => toast.error(e instanceof Error ? e.message : "Reorder failed"));
       return next;
@@ -294,18 +291,13 @@ function GeneratePage() {
     }
     const ids = Array.from(selectedIds);
     if (ids.length < perStudent) {
-      toast.error(
-        `Pool (${ids.length}) must be at least the per-student count (${perStudent}).`
-      );
+      toast.error(`Pool (${ids.length}) must be at least the per-student count (${perStudent}).`);
       return;
     }
     setPublishing(true);
     // Apply uniform marks across selected questions for this test pool.
     if (marksPerQuestion > 0) {
-      await supabase
-        .from("questions")
-        .update({ max_marks: marksPerQuestion })
-        .in("id", ids);
+      await supabase.from("questions").update({ max_marks: marksPerQuestion }).in("id", ids);
     }
     const totalMarks = perStudent * marksPerQuestion;
     const { error } = await supabase.from("tests").insert({
@@ -447,8 +439,7 @@ function GeneratePage() {
                         "Generating high-quality questions…",
                         "Structuring categorized output…",
                       ].map((label, i) => {
-                        const state =
-                          i < genPhase ? "done" : i === genPhase ? "active" : "idle";
+                        const state = i < genPhase ? "done" : i === genPhase ? "active" : "idle";
                         return (
                           <li key={label} className="flex items-center gap-2">
                             <span
@@ -457,15 +448,13 @@ function GeneratePage() {
                                 (state === "done"
                                   ? "bg-emerald-500"
                                   : state === "active"
-                                  ? "bg-primary animate-pulse"
-                                  : "bg-muted-foreground/30")
+                                    ? "bg-primary animate-pulse"
+                                    : "bg-muted-foreground/30")
                               }
                             />
                             <span
                               className={
-                                state === "idle"
-                                  ? "text-muted-foreground"
-                                  : "text-foreground"
+                                state === "idle" ? "text-muted-foreground" : "text-foreground"
                               }
                             >
                               {label}
@@ -505,10 +494,8 @@ function GeneratePage() {
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-muted-foreground">
-                  <span className="font-medium text-foreground">
-                    {selectedIds.size}
-                  </span>{" "}
-                  of {questions.length} selected for the test pool
+                  <span className="font-medium text-foreground">{selectedIds.size}</span> of{" "}
+                  {questions.length} selected for the test pool
                 </p>
                 <button
                   onClick={() => {
@@ -588,9 +575,7 @@ function GeneratePage() {
                       </div>
                       {n < 3 && (
                         <div
-                          className={`h-px w-8 ${
-                            wizardStep > n ? "bg-foreground" : "bg-border"
-                          }`}
+                          className={`h-px w-8 ${wizardStep > n ? "bg-foreground" : "bg-border"}`}
                         />
                       )}
                     </div>
@@ -671,7 +656,7 @@ function GeneratePage() {
                         value={perStudent}
                         onChange={(e) =>
                           setPerStudent(
-                            Math.max(1, Math.min(selectedIds.size, Number(e.target.value) || 1))
+                            Math.max(1, Math.min(selectedIds.size, Number(e.target.value) || 1)),
                           )
                         }
                         className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
@@ -704,16 +689,12 @@ function GeneratePage() {
                         min={1}
                         max={180}
                         value={duration}
-                        onChange={(e) =>
-                          setDuration(Math.max(1, Number(e.target.value) || 15))
-                        }
+                        onChange={(e) => setDuration(Math.max(1, Number(e.target.value) || 15))}
                         className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
                       />
                     </label>
                     <div className="block">
-                      <span className="block text-xs text-muted-foreground mb-1">
-                        Total marks
-                      </span>
+                      <span className="block text-xs text-muted-foreground mb-1">Total marks</span>
                       <div className="px-3 py-2 rounded-lg bg-accent text-accent-foreground text-sm font-semibold">
                         {perStudent * marksPerQuestion}
                       </div>
@@ -728,11 +709,9 @@ function GeneratePage() {
                     <div className="flex gap-2 text-xs">
                       {(["easy", "medium", "hard"] as Difficulty[]).map((d) => {
                         const n = questions.filter(
-                          (q) => selectedIds.has(q.id) && q.difficulty === d
+                          (q) => selectedIds.has(q.id) && q.difficulty === d,
                         ).length;
-                        const pct = selectedIds.size
-                          ? Math.round((n / selectedIds.size) * 100)
-                          : 0;
+                        const pct = selectedIds.size ? Math.round((n / selectedIds.size) * 100) : 0;
                         return (
                           <div
                             key={d}
@@ -929,9 +908,7 @@ function QuestionEditor({
         <button
           onClick={onToggleSelect}
           className={`mt-1 h-5 w-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
-            selected
-              ? "bg-foreground border-foreground text-primary-foreground"
-              : "border-border"
+            selected ? "bg-foreground border-foreground text-primary-foreground" : "border-border"
           }`}
           aria-label={selected ? "Remove from pool" : "Add to pool"}
         >
@@ -991,9 +968,7 @@ function QuestionEditor({
                   />
                   <select
                     value={q.difficulty}
-                    onChange={(e) =>
-                      onChange({ difficulty: e.target.value as Difficulty })
-                    }
+                    onChange={(e) => onChange({ difficulty: e.target.value as Difficulty })}
                     className="w-full px-3 py-2 rounded-lg bg-surface border border-border text-sm"
                   >
                     <option value="easy">Easy</option>
@@ -1033,8 +1008,9 @@ function SortableQuestion(props: {
   onSave: () => void;
   onDelete: () => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: props.q.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: props.q.id,
+  });
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
