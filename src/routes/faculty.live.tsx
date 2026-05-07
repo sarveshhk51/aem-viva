@@ -59,6 +59,7 @@ interface ActiveCard {
   multi_strikes: number;
   latest_snapshot_url: string | null;
   latest_event_at: string | null;
+  latest_anomaly: string | null;
 }
 
 interface TimelineEvent {
