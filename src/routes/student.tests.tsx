@@ -633,9 +633,14 @@ function TestPage() {
       }
     })();
 
+    // Drain buffered snapshots when connectivity returns
+    const onOnline = () => void drainSnapshotBuffer();
+    window.addEventListener("online", onOnline);
+
     return () => {
       cancelled = true;
       if (snapTimer) clearInterval(snapTimer);
+      window.removeEventListener("online", onOnline);
       proctorRef.current?.stop();
       proctorRef.current = null;
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -643,6 +648,26 @@ function TestPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt?.id, submitted, locked]);
+
+  const drainSnapshotBuffer = async () => {
+    const queue = snapshotBufferRef.current;
+    if (queue.length === 0) return;
+    const items = queue.splice(0, queue.length);
+    for (const item of items) {
+      const { error } = await supabase.storage
+        .from("viva-snapshots")
+        .upload(item.path, item.blob, { contentType: "image/jpeg", upsert: false });
+      if (error) {
+        snapshotBufferRef.current.push(item);
+        continue;
+      }
+      await supabase.from("attempt_snapshots").insert({
+        attempt_id: item.attemptId,
+        storage_path: item.path,
+        ai_verdict: item.anomaly ?? "buffered",
+      });
+    }
+  };
 
   const captureAndUpload = async (anomaly?: string) => {
     const a = attemptRef.current;
