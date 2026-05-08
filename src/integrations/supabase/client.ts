@@ -10,8 +10,15 @@ function createSupabaseClient() {
     import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
 
   if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
-    throw new Error(
-      "Missing Supabase environment variables. Ensure SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY (or VITE_ prefixed versions) are set in your .env file.",
+    console.error(
+      "[supabase] Missing env vars VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY — returning a stub client; backend features will be disabled.",
+    );
+    // Return a minimal stub so accessing supabase.* doesn't crash render.
+    // All calls will fail gracefully at the network layer instead.
+    return createClient<Database>(
+      "https://invalid.local",
+      "invalid",
+      { auth: { persistSession: false, autoRefreshToken: false } },
     );
   }
 

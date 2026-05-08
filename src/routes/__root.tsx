@@ -4,6 +4,7 @@ import appCss from "../styles.css?url";
 import { AuthProvider } from "@/lib/auth";
 import { Toaster } from "@/components/ui/sonner";
 import { DeviceGuard } from "@/components/DeviceGuard";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 function NotFoundComponent() {
   return (
@@ -75,11 +76,13 @@ function RootShell({ children }: { children: React.ReactNode }) {
 
 function RootComponent() {
   return (
-    <AuthProvider>
-      <DeviceGuard>
-        <Outlet />
-      </DeviceGuard>
-      <Toaster position="top-center" richColors />
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <DeviceGuard>
+          <Outlet />
+        </DeviceGuard>
+        <Toaster position="top-center" richColors />
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }
