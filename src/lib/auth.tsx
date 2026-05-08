@@ -153,17 +153,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const claimSession = useCallback(async (_uid: string) => {
     const token = getTabSessionToken();
     if (!token) return;
-    const fingerprint = await getFingerprint();
-    fingerprintRef.current = fingerprint;
+    // Fingerprint is a SOFT signal — computed and logged, but never sent as a
+    // hard binding param to the backend. Hard binding produced false-positive
+    // sign-outs when users moved between networks/devices.
+    try {
+      const fingerprint = await getFingerprint();
+      fingerprintRef.current = fingerprint;
+    } catch {
+      /* ignore */
+    }
     try {
       await supabase.rpc("claim_active_session", {
         _token: token,
-        _fingerprint: fingerprint,
         _user_agent:
           typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 200) : undefined,
       });
     } catch (e) {
-      console.warn("[auth] claim_active_session failed", e);
+      // Soft-fail: do NOT crash UI when single-device tracking is unavailable.
+      console.warn("[auth] claim_active_session failed (non-fatal)", e);
     }
   }, []);
 
@@ -171,19 +178,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const verifySession = useCallback(async () => {
     const token = getTabSessionToken();
     if (!token) return;
-    const fingerprint = fingerprintRef.current ?? (await getFingerprint());
     try {
       const { data, error } = await supabase.rpc("is_session_active", {
         _token: token,
-        _fingerprint: fingerprint,
       });
-      if (error) return;
+      if (error) {
+        // Backend unavailable / function signature mismatch — log and bail,
+        // never sign the user out on infrastructure errors.
+        console.warn("[auth] is_session_active error (non-fatal)", error);
+        return;
+      }
       if (data === false) {
-        // Another device logged in or fingerprint changed; force this tab out.
+        // Another device explicitly took over this account.
         await signOut();
       }
-    } catch {
-      /* ignore */
+    } catch (e) {
+      console.warn("[auth] verifySession failed (non-fatal)", e);
     }
   }, [signOut]);
 
