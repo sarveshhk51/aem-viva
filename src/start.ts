@@ -29,7 +29,7 @@ const securityHeadersMiddleware = createMiddleware().server(async ({ next }) => 
         "object-src 'none'",
         "img-src 'self' data: blob: https:",
         "media-src 'self' blob: data:",
-        "font-src 'self' data:",
+        "font-src 'self' data: https://cdn.gpteng.co https://fonts.gstatic.com",
         "style-src 'self' 'unsafe-inline'",
         // 'unsafe-eval' is required by tfjs/wasm-backed coco-ssd. 'unsafe-inline' is needed by Vite's runtime hydration script.
         "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
