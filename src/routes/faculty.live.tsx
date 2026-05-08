@@ -372,7 +372,7 @@ function LivePage() {
         toast.success(approve ? "Student approved." : "Request rejected.");
         await reload();
       } catch (e) {
-        const msg = e?.message || "Action failed";
+        const msg = e instanceof Error ? e.message : "Action failed";
         console.error("review_start_request failed", e);
         toast.error(msg);
       } finally {
