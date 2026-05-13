@@ -731,6 +731,19 @@ export type Database = {
         Args: { _attempt_id: string; _reason: string }
         Returns: undefined
       }
+      get_active_attempt_questions: {
+        Args: { _attempt_id: string }
+        Returns: {
+          difficulty_snapshot: string
+          id: string
+          max_marks_snapshot: number
+          order_index: number
+          prompt_snapshot: string
+          question_id: string
+          topic_snapshot: string
+          transcript: string
+        }[]
+      }
       get_classmate_basic: {
         Args: { _user_id: string }
         Returns: {
