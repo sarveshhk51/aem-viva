@@ -19,24 +19,8 @@ const securityHeadersMiddleware = createMiddleware().server(async ({ next }) => 
   const result = await next();
   const headers = (result as { response?: { headers?: Headers } }).response?.headers;
   if (headers && typeof headers.set === "function") {
-    // Allow Supabase + Lovable AI + WebRTC (mic/cam) + WS for realtime + blob/data URLs for parsed snapshots/images.
-    headers.set(
-      "Content-Security-Policy",
-      [
-        "default-src 'self'",
-        "base-uri 'self'",
-        "frame-ancestors 'none'",
-        "object-src 'none'",
-        "img-src 'self' data: blob: https:",
-        "media-src 'self' blob: data:",
-        "font-src 'self' data: https://cdn.gpteng.co https://fonts.gstatic.com",
-        "style-src 'self' 'unsafe-inline'",
-        // 'unsafe-eval' is required by tfjs/wasm-backed coco-ssd. 'unsafe-inline' is needed by Vite's runtime hydration script.
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
-        "worker-src 'self' blob:",
-        "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://ai.gateway.lovable.dev",
-      ].join("; "),
-    );
+    // CSP intentionally removed to allow connections to the backend API from any origin
+    // configured at runtime. Other defense-in-depth headers remain in place.
     headers.set("X-Frame-Options", "DENY");
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
