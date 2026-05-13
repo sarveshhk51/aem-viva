@@ -868,14 +868,12 @@ function TestPage() {
         confidence: Number(testRow?.proctor_confidence ?? DEFAULT_PROCTOR_CONFIG.confidence),
       };
 
-      // Use snapshot columns — these are RLS-readable by the student.
-      const { data: aqRows } = await supabase
-        .from("attempt_questions")
-        .select(
-          "id,order_index,question_id,prompt_snapshot,topic_snapshot,difficulty_snapshot,max_marks_snapshot,transcript",
-        )
-        .eq("attempt_id", attemptId)
-        .order("order_index", { ascending: true });
+      // Safe RPC: returns only non-grading columns. Direct SELECT on
+      // attempt_questions is now blocked for the student until the attempt
+      // is submitted, to prevent leaking model_answer/correct_index/ai_score.
+      const { data: aqRows } = await supabase.rpc("get_active_attempt_questions", {
+        _attempt_id: attemptId,
+      });
 
       const questions: AttemptQuestion[] = (aqRows ?? []).map((r) => {
         const prompt = (r.prompt_snapshot ?? "").trim();
